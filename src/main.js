@@ -1,0 +1,164 @@
+import './style.css'
+import { userState } from './utils/store.js'
+import { toastTemplate } from './components/toast.js'
+import { bottomNavTemplate } from './components/bottomNav.js'
+import { modalsAndSearchTemplate, initModalsAndSearch } from './components/modals.js'
+import { modalSheetTemplate, initModalSheet } from './components/modalSheet.js'
+import { splashScreenTemplate, initSplashScreen } from './screens/splashScreen.js'
+import { loginScreenTemplate, initLoginScreen } from './screens/loginScreen.js'
+import { signupScreenTemplate, initSignupScreen } from './screens/signupScreen.js'
+import { profileSetupScreenTemplate, populateSetupForm, initProfileSetupScreen } from './screens/profileSetupScreen.js'
+import { homeTabsTemplate, renderHomeSections, initHomeEvents } from './screens/homeScreen.js'
+import { materialsTabTemplate, renderMaterialsFeed, initMaterialsScreen } from './screens/Settings/materialsScreen.js'
+import { profileScreensTemplate, syncProfileView, initProfileScreens } from './screens/Settings/profileScreen.js'
+import { initPasswordToggles } from './utils/validation.js'
+
+const app = document.querySelector('#app')
+
+if (!app) {
+  throw new Error('Elevora could not find the #app mount element.')
+}
+
+app.innerHTML = `
+  <div class="stage-wrapper">
+    <div class="preview-toolbar" role="group" aria-label="Smartphone Viewport Size">
+      <button type="button" data-viewport="small">Small (360px)</button>
+      <button type="button" data-viewport="standard" class="active">Standard (390px)</button>
+      <button type="button" data-viewport="large">Large (430px)</button>
+    </div>
+
+    <main class="phone-frame" id="phoneFrame" data-size="standard">
+      ${toastTemplate()}
+      ${splashScreenTemplate()}
+      ${loginScreenTemplate()}
+      ${signupScreenTemplate()}
+      ${profileSetupScreenTemplate()}
+
+      <!-- UNIFIED STUDENT & PROFESSOR APP SHELL -->
+      <section class="screen" id="screen-dashboard" aria-label="Elevora Dashboard">
+        <header class="px-5 pt-4 pb-3 flex items-center justify-between bg-elevora-surface shrink-0">
+          <button type="button" data-nav="profile" class="flex items-center gap-2.5 text-left">
+            <div class="js-user-avatar w-10 h-10 rounded-full overflow-hidden border-2 border-white shadow-sm"></div>
+            <div>
+              <p id="header-user-name" class="font-display text-sm font-extrabold text-elevora-ink leading-tight">Iskolar</p>
+              <p class="text-[11px] text-elevora-inkMuted">Elevora LMS</p>
+            </div>
+          </button>
+
+          <div class="flex items-center gap-2">
+            <button type="button" id="open-search-btn" aria-label="Search" class="w-9 h-9 rounded-xl bg-white border border-[#E5E0F0] text-elevora-ink flex items-center justify-center hover:border-elevora-purple transition">
+              <svg class="w-[17px] h-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            </button>
+            <button type="button" id="open-notifications-btn" aria-label="Notifications" class="relative w-9 h-9 rounded-xl bg-white border border-[#E5E0F0] text-elevora-ink flex items-center justify-center hover:border-elevora-purple transition">
+              <svg class="w-[17px] h-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>
+            </button>
+          </div>
+        </header>
+
+        <div class="flex-1 overflow-y-auto no-scrollbar px-5 pb-6">
+          ${homeTabsTemplate()}
+          ${materialsTabTemplate()}
+        </div>
+
+        ${bottomNavTemplate()}
+      </section>
+
+      ${profileScreensTemplate()}
+      ${modalsAndSearchTemplate()}
+      ${modalSheetTemplate()}
+    </main>
+  </div>
+`
+
+// Screen Navigation (Supports both short keys like 'login' and full IDs like 'screen-login')
+const screens = {
+  splash: document.getElementById('screen-splash'),
+  login: document.getElementById('screen-login'),
+  signup: document.getElementById('screen-signup'),
+  'profile-setup': document.getElementById('screen-profile-setup'),
+  'profile-success': document.getElementById('screen-profile-success'),
+  dashboard: document.getElementById('screen-dashboard'),
+  profile: document.getElementById('screen-profile'),
+  'edit-profile': document.getElementById('screen-edit-profile'),
+  search: document.getElementById('screen-search'),
+}
+
+function goToScreen(target) {
+  const normalized = target.replace(/^screen-/, '')
+  const resolvedKey = normalized === 'app-shell' ? 'dashboard' : normalized
+
+  Object.entries(screens).forEach(([key, el]) => {
+    if (el) el.classList.toggle('active', key === resolvedKey)
+  })
+
+  if (resolvedKey === 'signup') {
+    const signupScroll = document.getElementById('signupScroll')
+    if (signupScroll) signupScroll.scrollTop = 0
+  }
+}
+
+function switchTab(tabId) {
+  document.querySelectorAll('.tab-panel').forEach((panel) => {
+    panel.classList.toggle('active', panel.id === tabId)
+  })
+  document.querySelectorAll('.bottom-nav-btn').forEach((btn) => {
+    const active = btn.dataset.navTab === tabId
+    btn.classList.toggle('text-elevora-purple', active)
+    btn.classList.toggle('text-elevora-inkMuted', !active)
+  })
+}
+
+function syncAllUI() {
+  const headerName = document.getElementById('header-user-name')
+  const greeting = document.getElementById('dashboard-greeting')
+  if (headerName) headerName.textContent = userState.fullName || 'Iskolar'
+  if (greeting) greeting.textContent = `Hello, ${userState.fullName || 'Iskolar'}!`
+  renderHomeSections()
+  renderMaterialsFeed()
+  syncProfileView()
+}
+
+document.querySelectorAll('[data-nav], [data-go]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const target = btn.dataset.nav || btn.dataset.go
+    if (target) goToScreen(target)
+  })
+})
+
+document.querySelectorAll('[data-nav-tab]').forEach((btn) => {
+  btn.addEventListener('click', () => switchTab(btn.dataset.navTab))
+})
+
+document.getElementById('open-search-btn')?.addEventListener('click', () => {
+  goToScreen('search')
+  setTimeout(() => document.getElementById('global-search-input')?.focus(), 120)
+})
+
+// Viewport Size Switcher
+const phoneFrame = document.getElementById('phoneFrame')
+document.querySelectorAll('.preview-toolbar button').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.preview-toolbar button').forEach((b) => b.classList.remove('active'))
+    btn.classList.add('active')
+    phoneFrame.dataset.size = btn.dataset.viewport
+  })
+})
+
+// Initialize All Modules
+initPasswordToggles()
+initSplashScreen(goToScreen, userState, syncAllUI)
+initLoginScreen(goToScreen, () => {
+  populateSetupForm()
+  syncAllUI()
+})
+initSignupScreen(goToScreen, () => {
+  populateSetupForm()
+  syncAllUI()
+})
+initProfileSetupScreen(goToScreen, syncAllUI)
+initHomeEvents(goToScreen, switchTab)
+initMaterialsScreen()
+initProfileScreens(goToScreen, syncAllUI)
+initModalsAndSearch(syncAllUI)
+initModalSheet(syncAllUI)
+syncAllUI()
