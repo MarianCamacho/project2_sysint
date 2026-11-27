@@ -12,6 +12,7 @@
     "vite": "^8.4.0"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.119.2",
     "@tailwindcss/vite": "^4.3.5",
     "tailwindcss": "^4.3.5"
   }

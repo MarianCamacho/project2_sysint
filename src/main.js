@@ -1,4 +1,5 @@
-
+import { supabase } from './supabaseClient.js'
+console.log('Supabase client:', supabase)
 import './style.css'
 
 document.querySelector('#app').innerHTML = `
