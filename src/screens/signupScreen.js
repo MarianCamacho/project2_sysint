@@ -3,6 +3,7 @@ import { isValidEmail, setFieldError } from '../utils/validation.js'
 import { userState, saveState } from '../utils/store.js'
 import { showToast } from '../components/toast.js'
 import { openSheet, closeSheet } from '../components/modalSheet.js'
+import { supabase } from '../supabaseClient.js'
 
 export function signupScreenTemplate() {
   return `
@@ -101,7 +102,7 @@ export function signupScreenTemplate() {
 }
 
 export function initSignupScreen(goToScreen, onAuthenticated) {
-  document.getElementById('signupForm').addEventListener('submit', (e) => {
+  document.getElementById('signupForm').addEventListener('submit', async (e) => {
     e.preventDefault()
     const name = document.getElementById('signupName').value.trim()
     const email = document.getElementById('signupEmail').value.trim()
@@ -118,17 +119,46 @@ export function initSignupScreen(goToScreen, onAuthenticated) {
     const okTerms = setFieldError(null, 'termsError', !agreed)
 
     if (okName && okEmail && okId && okPass && okConfirm && okTerms) {
+      const submitButton = e.target.querySelector('button[type="submit"]')
+      submitButton.disabled = true
+
+      const { data, error } = await supabase.auth.signUp({
+        email,
+        password: pass,
+        options: {
+          data: {
+            full_name: name,
+            student_id: studentId,
+            role: 'Student',
+          },
+        },
+      })
+
+      submitButton.disabled = false
+
+      if (error) {
+        showToast(error.message)
+        return
+      }
+
       userState.fullName = name
       userState.email = email
       userState.studentId = studentId
       userState.role = 'Student'
-      userState.isAuthenticated = true
-      userState.hasCompletedSetup = true
-      saveState()
-      onAuthenticated()
-      e.target.reset()
-      goToScreen('screen-app-shell')
-      showToast('Account created! Welcome to Elevora.')
+
+      if (data.session) {
+        userState.isAuthenticated = true
+        userState.hasCompletedSetup = false
+        saveState()
+        onAuthenticated()
+        e.target.reset()
+        goToScreen('profile-setup')
+        showToast('Account created! Complete your profile.')
+      } else {
+        showToast('Check your email to confirm your account.')
+        e.target.reset()
+        goToScreen('login')
+      }
     }
   })
 

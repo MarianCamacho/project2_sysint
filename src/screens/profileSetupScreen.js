@@ -1,5 +1,6 @@
 import { PRESET_AVATARS, userState, saveState, renderAvatarHtml } from '../utils/store.js'
 import { showToast } from '../components/uiHelpers.js'
+import { supabase } from '../supabaseClient.js'
 
 export function profileSetupScreenTemplate() {
   return `
@@ -118,6 +119,7 @@ export function populateSetupForm() {
 export function initProfileSetupScreen(goToScreen, onSetupDone) {
   const previewEl = document.getElementById('setup-avatar-preview')
   const yearGroup = document.getElementById('setup-year-group')
+  let pendingCustomAvatarFile = null
 
   document.querySelectorAll('[data-setup-preset]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -135,6 +137,7 @@ export function initProfileSetupScreen(goToScreen, onSetupDone) {
   document.getElementById('setup-avatar-file')?.addEventListener('change', (e) => {
     const file = e.target.files?.[0]
     if (!file) return
+    pendingCustomAvatarFile = file
     const reader = new FileReader()
     reader.onload = () => {
       userState.avatarType = 'custom'
@@ -161,7 +164,7 @@ export function initProfileSetupScreen(goToScreen, onSetupDone) {
     })
   })
 
-  document.getElementById('profile-setup-form')?.addEventListener('submit', (e) => {
+  document.getElementById('profile-setup-form')?.addEventListener('submit', async (e) => {
     e.preventDefault()
     const name = document.getElementById('setup-name').value.trim()
     const email = document.getElementById('setup-email').value.trim()
@@ -173,10 +176,66 @@ export function initProfileSetupScreen(goToScreen, onSetupDone) {
       return
     }
 
+    const submitButton = e.target.querySelector('button[type="submit"]')
+    submitButton.disabled = true
+
+    const { data: sessionData } = await supabase.auth.getSession()
+    const sessionUser = sessionData.session?.user
+    let avatarUrl = userState.avatarId
+    let avatarType = 'preset'
+
+    if (pendingCustomAvatarFile && sessionUser) {
+      const extension = pendingCustomAvatarFile.name.split('.').pop()?.toLowerCase() || 'jpg'
+      const path = `${sessionUser.id}/${crypto.randomUUID()}.${extension}`
+      const { error: uploadError } = await supabase.storage
+        .from('avatars')
+        .upload(path, pendingCustomAvatarFile, { upsert: false })
+
+      if (uploadError) {
+        submitButton.disabled = false
+        showToast(uploadError.message)
+        return
+      }
+
+      const { data: publicUrl } = supabase.storage.from('avatars').getPublicUrl(path)
+      avatarUrl = publicUrl.publicUrl
+      avatarType = 'custom'
+    }
+
+    if (sessionUser) {
+      const profileUpdate = {
+        full_name: name,
+        email,
+        contact_number: contact || 'Not provided',
+        college_program: program,
+        role: userState.role,
+        year_level: userState.role === 'Student'
+          ? document.getElementById('setup-year').value
+          : null,
+        avatar_type: avatarType,
+        avatar_url: avatarUrl,
+      }
+
+      const { error: profileError } = await supabase
+        .from('profiles')
+        .update(profileUpdate)
+        .eq('id', sessionUser.id)
+
+      if (profileError) {
+        submitButton.disabled = false
+        showToast(profileError.message)
+        return
+      }
+    }
+
+    submitButton.disabled = false
     userState.fullName = name
     userState.email = email
     userState.contactNumber = contact || 'Not provided'
     userState.program = program
+    userState.avatarType = avatarType
+    userState.customAvatarUrl = avatarType === 'custom' ? avatarUrl : ''
+    if (avatarType === 'preset') userState.avatarId = avatarUrl
     if (userState.role === 'Student') {
       userState.yearLevel = document.getElementById('setup-year').value
     }

@@ -1,4 +1,5 @@
 import { icons } from '../utils/icons.js'
+import { supabase } from '../supabaseClient.js'
 
 export function splashScreenTemplate() {
   return `
@@ -71,7 +72,7 @@ export function splashScreenTemplate() {
   `
 }
 
-export function initSplashScreen(goToScreen) {
+export function initSplashScreen(goToScreen, userState, onSessionReady) {
   const progressEl = document.getElementById('splashProgress')
   const percentEl = document.getElementById('splashPercent')
   const hintEl = document.getElementById('splashHint')
@@ -79,6 +80,34 @@ export function initSplashScreen(goToScreen) {
   if (!progressEl) return
 
   let progress = 0
+  let restoredSession = false
+
+  supabase.auth.getSession().then(async ({ data }) => {
+    if (!data.session?.user) return
+
+    const { data: profile } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('id', data.session.user.id)
+      .single()
+
+    if (!profile) return
+
+    userState.isAuthenticated = true
+    userState.fullName = profile.full_name || ''
+    userState.email = profile.email || data.session.user.email || ''
+    userState.studentId = profile.student_id || ''
+    userState.contactNumber = profile.contact_number || ''
+    userState.program = profile.college_program || ''
+    userState.role = profile.role || 'Student'
+    userState.yearLevel = profile.year_level || '1st Year'
+    userState.avatarType = profile.avatar_type || 'preset'
+    userState.avatarId = profile.avatar_url?.startsWith('owl-') ? profile.avatar_url : userState.avatarId
+    userState.customAvatarUrl = profile.avatar_type === 'custom' ? profile.avatar_url || '' : ''
+    userState.hasCompletedSetup = Boolean(profile.college_program)
+    restoredSession = true
+    onSessionReady?.()
+  })
 
   const timer = setInterval(() => {
     progress += 2
@@ -96,7 +125,9 @@ export function initSplashScreen(goToScreen) {
   if (ctaBtn) {
     ctaBtn.addEventListener('click', () => {
       clearInterval(timer)
-      goToScreen('login')
+      goToScreen(restoredSession
+        ? (userState.hasCompletedSetup ? 'screen-app-shell' : 'profile-setup')
+        : 'login')
     })
   }
 }

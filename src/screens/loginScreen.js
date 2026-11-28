@@ -3,6 +3,7 @@ import { isValidEmail, setFieldError } from '../utils/validation.js'
 import { userState, saveState } from '../utils/store.js'
 import { showToast } from '../components/toast.js'
 import { openSheet, closeSheet } from '../components/modalSheet.js'
+import { supabase } from '../supabaseClient.js'
 
 export function loginScreenTemplate() {
   return `
@@ -76,7 +77,7 @@ export function loginScreenTemplate() {
 }
 
 export function initLoginScreen(goToScreen, onAuthenticated) {
-  document.getElementById('loginForm').addEventListener('submit', (e) => {
+  document.getElementById('loginForm').addEventListener('submit', async (e) => {
     e.preventDefault()
     const email = document.getElementById('loginEmail').value.trim()
     const pass = document.getElementById('loginPassword').value
@@ -85,18 +86,52 @@ export function initLoginScreen(goToScreen, onAuthenticated) {
     const okPass = setFieldError('loginPassword', 'loginPasswordError', pass.length === 0)
 
     if (okEmail && okPass) {
+      const submitButton = e.target.querySelector('button[type="submit"]')
+      submitButton.disabled = true
+
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email,
+        password: pass,
+      })
+
+      submitButton.disabled = false
+
+      if (error) {
+        showToast(error.message)
+        return
+      }
+
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', data.user.id)
+        .single()
+
       userState.email = email
       userState.isAuthenticated = true
-      userState.hasCompletedSetup = true
+      userState.fullName = profile?.full_name || ''
+      userState.studentId = profile?.student_id || ''
+      userState.contactNumber = profile?.contact_number || ''
+      userState.program = profile?.college_program || ''
+      userState.role = profile?.role || 'Student'
+      userState.yearLevel = profile?.year_level || '1st Year'
+      userState.avatarType = profile?.avatar_type || 'preset'
+      userState.avatarId = profile?.avatar_url?.startsWith('owl-') ? profile.avatar_url : userState.avatarId
+      userState.customAvatarUrl = profile?.avatar_type === 'custom' ? profile.avatar_url || '' : ''
+      userState.hasCompletedSetup = Boolean(profile?.college_program)
       saveState()
       onAuthenticated()
-      goToScreen('screen-app-shell')
+      goToScreen(userState.hasCompletedSetup ? 'screen-app-shell' : 'profile-setup')
       showToast('Signed in! Welcome back, Iskolar.')
     }
   })
 
-  document.getElementById('googleLoginBtn').addEventListener('click', () => {
-    showToast('Continuing with Google Student Account...')
+  document.getElementById('googleLoginBtn').addEventListener('click', async () => {
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo: window.location.origin },
+    })
+    if (error) showToast(error.message)
   })
 
   document.getElementById('openForgotBtn').addEventListener('click', () => {
@@ -110,9 +145,16 @@ export function initLoginScreen(goToScreen, onAuthenticated) {
         <button type="button" class="btn-primary" id="sendResetBtn">Send Recovery Link</button>
       `
     )
-    document.getElementById('sendResetBtn').addEventListener('click', () => {
+    document.getElementById('sendResetBtn').addEventListener('click', async () => {
       const val = document.getElementById('resetEmailInput').value.trim()
       if (!val) return
+      const { error } = await supabase.auth.resetPasswordForEmail(val, {
+        redirectTo: `${window.location.origin}/`,
+      })
+      if (error) {
+        showToast(error.message)
+        return
+      }
       closeSheet()
       showToast(`Recovery link sent to ${val}`)
     })

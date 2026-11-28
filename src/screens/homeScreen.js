@@ -1,5 +1,6 @@
 import { userState, coursesData, activitiesData, renderAvatarHtml, clearSession } from '../utils/store.js'
 import { showToast, openModal } from '../components/uiHelpers.js'
+import { supabase } from '../supabaseClient.js'
 
 export function homeTabsTemplate() {
   return `
@@ -165,7 +166,8 @@ export function initHomeEvents(goToScreen, switchTab) {
     btn.addEventListener('click', () => switchTab(btn.dataset.switchTab))
   })
 
-  document.getElementById('logout-btn')?.addEventListener('click', () => {
+  document.getElementById('logout-btn')?.addEventListener('click', async () => {
+    await supabase.auth.signOut()
     clearSession()
     goToScreen('screen-login')
     showToast('You have been logged out.')

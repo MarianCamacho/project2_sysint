@@ -1,5 +1,6 @@
 import { PRESET_AVATARS, userState, saveState, renderAvatarHtml } from '../../utils/store.js'
 import { showToast } from '../../components/uiHelpers.js'
+import { supabase } from '../../supabaseClient.js'
 
 
 export function profileScreensTemplate() {
@@ -127,6 +128,7 @@ export function syncProfileView() {
 export function initProfileScreens(goToScreen, onProfileUpdated) {
   let pendingRole = userState.role
   let pendingAvatar = { type: userState.avatarType, id: userState.avatarId, customUrl: userState.customAvatarUrl }
+  let pendingCustomAvatarFile = null
 
   function updateEditRoleUI(role) {
     pendingRole = role
@@ -167,6 +169,7 @@ export function initProfileScreens(goToScreen, onProfileUpdated) {
   document.getElementById('edit-avatar-file')?.addEventListener('change', (e) => {
     const file = e.target.files?.[0]
     if (!file) return
+    pendingCustomAvatarFile = file
     const reader = new FileReader()
     reader.onload = () => {
       pendingAvatar = { type: 'custom', id: '', customUrl: reader.result }
@@ -175,17 +178,72 @@ export function initProfileScreens(goToScreen, onProfileUpdated) {
     reader.readAsDataURL(file)
   })
 
-  document.getElementById('edit-profile-form')?.addEventListener('submit', (e) => {
+  document.getElementById('edit-profile-form')?.addEventListener('submit', async (e) => {
     e.preventDefault()
+    const submitButton = e.target.querySelector('button[type="submit"]')
+    submitButton.disabled = true
+
+    const fullName = document.getElementById('edit-name').value.trim()
+    const contactNumber = document.getElementById('edit-contact').value.trim()
+    const program = document.getElementById('edit-program').value.trim()
+    const yearLevel = pendingRole === 'Student'
+      ? document.getElementById('edit-year').value
+      : null
+
+    const { data: sessionData } = await supabase.auth.getSession()
+    const sessionUser = sessionData.session?.user
+    let avatarUrl = pendingAvatar.type === 'preset'
+      ? pendingAvatar.id
+      : pendingAvatar.customUrl
+
+    if (pendingAvatar.type === 'custom' && pendingCustomAvatarFile && sessionUser) {
+      const extension = pendingCustomAvatarFile.name.split('.').pop()?.toLowerCase() || 'jpg'
+      const path = `${sessionUser.id}/${crypto.randomUUID()}.${extension}`
+      const { error: uploadError } = await supabase.storage
+        .from('avatars')
+        .upload(path, pendingCustomAvatarFile, { upsert: false })
+
+      if (uploadError) {
+        submitButton.disabled = false
+        showToast(uploadError.message)
+        return
+      }
+
+      const { data: publicUrl } = supabase.storage.from('avatars').getPublicUrl(path)
+      avatarUrl = publicUrl.publicUrl
+    }
+
+    if (sessionUser) {
+      const { error } = await supabase
+        .from('profiles')
+        .update({
+          full_name: fullName,
+          contact_number: contactNumber,
+          college_program: program,
+          role: pendingRole,
+          year_level: yearLevel,
+          avatar_type: pendingAvatar.type,
+          avatar_url: avatarUrl,
+        })
+        .eq('id', sessionUser.id)
+
+      if (error) {
+        submitButton.disabled = false
+        showToast(error.message)
+        return
+      }
+    }
+
+    submitButton.disabled = false
     userState.role = pendingRole
     userState.avatarType = pendingAvatar.type
     userState.avatarId = pendingAvatar.id
     userState.customAvatarUrl = pendingAvatar.customUrl
-    userState.fullName = document.getElementById('edit-name').value.trim()
-    userState.contactNumber = document.getElementById('edit-contact').value.trim()
-    userState.program = document.getElementById('edit-program').value.trim()
+    userState.fullName = fullName
+    userState.contactNumber = contactNumber
+    userState.program = program
     if (pendingRole === 'Student') {
-      userState.yearLevel = document.getElementById('edit-year').value
+      userState.yearLevel = yearLevel
     }
     saveState()
     onProfileUpdated()
