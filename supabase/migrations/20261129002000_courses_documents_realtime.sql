@@ -154,7 +154,7 @@ begin
 
   insert into public.enrollments (course_id, student_id)
   values (target_course.id, auth.uid())
-  on conflict (course_id, student_id) do nothing;
+  on conflict on constraint enrollments_course_student_unique do nothing;
 
   return query
   select target_course.id, target_course.title, target_course.description;

@@ -5,7 +5,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, auth, pg_temp;
 
-select plan(15);
+select plan(16);
 
 insert into auth.users (
   id, aud, role, email, encrypted_password, email_confirmed_at,
@@ -77,6 +77,12 @@ select is(
   (select count(*)::int from public.join_course('a1b2c3d4e5')),
   1,
   'student can redeem a case-insensitive course code'
+);
+
+select is(
+  (select count(*)::int from public.join_course('A1B2C3D4E5')),
+  1,
+  'redeeming an already-used code is idempotent'
 );
 
 select is(

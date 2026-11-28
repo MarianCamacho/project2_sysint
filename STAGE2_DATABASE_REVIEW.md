@@ -9,6 +9,7 @@ These are implementation/review files for the LMS database. **The migrations and
 - `supabase/migrations/20261129002000_courses_documents_realtime.sql` — adds secure course creation and code-based enrollment, private course document storage, and Realtime publication membership.
 - `supabase/migrations/20261129003000_course_members_and_cleanup.sql` — adds course-member roster access and private Storage cleanup after course deletion.
 - `supabase/migrations/20261129004000_tasks_submissions_notifications.sql` — adds task reminders and overdue warnings, private student submission files, a submission RPC, and task/submission Realtime publication membership.
+- `supabase/migrations/20261129005000_fix_join_course_ambiguous_column.sql` — updates the course-join RPC to use the enrollment unique constraint explicitly, avoiding an ambiguous `course_id` reference.
 - `supabase/tests/database/rls_policies.test.sql` — pgTAP tests using temporary fixture users. The test transaction rolls back its fixture records.
 - `supabase/tests/database/course_workflow.test.sql` — pgTAP tests for instructor course creation, private course-code redemption, and enrolled-member roster access.
 
@@ -37,4 +38,4 @@ It creates test identities directly in `auth.users` inside a transaction; it doe
 
 ## Before applying
 
-Apply Stage 2, the profile-fields migration, and then the course/documents, course-members, and task/submission/notification migrations to the same development project before using the updated app. These migrations create database objects, private Storage buckets, and Realtime publication entries. Review the SQL first, run both pgTAP test files, and verify course file uploads/replacement/deletion, task creation/editing, student submissions and late status, reminders, roster access, and live updates in development before applying to any other environment. Never put a service-role key or database password in frontend files.
+Apply Stage 2, the profile-fields migration, and then the course/documents, course-members, task/submission/notification, and course-join fix migrations to the same development project before using the updated app. These migrations create database objects, private Storage buckets, and Realtime publication entries. Review the SQL first, run both pgTAP test files, and verify course file uploads/replacement/deletion, task creation/editing, student submissions and late status, reminders, roster access, and live updates in development before applying to any other environment. Never put a service-role key or database password in frontend files.
