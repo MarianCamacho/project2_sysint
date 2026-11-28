@@ -1,18 +1,37 @@
 import './style.css'
-import { userState, setUserFromAuth, replaceLmsData, clearLmsData, saveState } from './utils/store.js'
+import {
+  userState,
+  setUserFromAuth,
+  replaceLmsData,
+  replaceNotificationsData,
+  clearLmsData,
+  saveState,
+} from './utils/store.js'
 import { onAuthStateChange } from './services/auth.js'
-import { fetchLmsData } from './services/lms.js'
+import { fetchLmsData, fetchTaskNotifications } from './services/lms.js'
 import { supabase } from './supabaseClient.js'
 import { showToast } from './components/uiHelpers.js'
 import { toastTemplate } from './components/toast.js'
 import { bottomNavTemplate } from './components/bottomNav.js'
-import { modalsAndSearchTemplate, initModalsAndSearch } from './components/modals.js'
+import {
+  modalsAndSearchTemplate,
+  initModalsAndSearch,
+  renderNotificationsList,
+} from './components/modals.js'
 import { modalSheetTemplate, initModalSheet } from './components/modalSheet.js'
 import { splashScreenTemplate, initSplashScreen } from './screens/splashScreen.js'
 import { loginScreenTemplate, initLoginScreen, openPasswordRecoverySheet } from './screens/loginScreen.js'
 import { signupScreenTemplate, initSignupScreen } from './screens/signupScreen.js'
 import { profileSetupScreenTemplate, populateSetupForm, initProfileSetupScreen } from './screens/profileSetupScreen.js'
 import { homeTabsTemplate, renderHomeSections, initHomeEvents } from './screens/homeScreen.js'
+import {
+  courseDetailScreenTemplate,
+  clearSelectedCourse,
+  initCourseScreen,
+  openCourseDetail,
+  refreshSelectedCourseMembers,
+  renderCourseDetail,
+} from './screens/courseScreen.js'
 import { materialsTabTemplate, renderMaterialsFeed, initMaterialsScreen } from './screens/Settings/materialsScreen.js'
 import { profileScreensTemplate, syncProfileView, initProfileScreens } from './screens/Settings/profileScreen.js'
 import { initPasswordToggles } from './utils/validation.js'
@@ -54,6 +73,7 @@ app.innerHTML = `
               <svg class="w-[17px] h-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
             </button>
             <button type="button" id="open-notifications-btn" aria-label="Notifications" class="relative w-9 h-9 rounded-xl bg-white border border-[#E5E0F0] text-elevora-ink flex items-center justify-center hover:border-elevora-purple transition">
+              <span id="notifications-unread-count" class="hidden absolute -right-1 -top-1 min-w-4 h-4 rounded-full bg-red-500 px-1 text-[9px] font-bold leading-4 text-white"></span>
               <svg class="w-[17px] h-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>
             </button>
           </div>
@@ -67,6 +87,7 @@ app.innerHTML = `
         ${bottomNavTemplate()}
       </section>
 
+      ${courseDetailScreenTemplate()}
       ${profileScreensTemplate()}
       ${modalsAndSearchTemplate()}
       ${modalSheetTemplate()}
@@ -82,6 +103,7 @@ const screens = {
   'profile-setup': document.getElementById('screen-profile-setup'),
   'profile-success': document.getElementById('screen-profile-success'),
   dashboard: document.getElementById('screen-dashboard'),
+  'course-detail': document.getElementById('screen-course-detail'),
   profile: document.getElementById('screen-profile'),
   'edit-profile': document.getElementById('screen-edit-profile'),
   search: document.getElementById('screen-search'),
@@ -90,7 +112,7 @@ const screens = {
 function goToScreen(target) {
   const normalized = target.replace(/^screen-/, '')
   let resolvedKey = normalized === 'app-shell' ? 'dashboard' : normalized
-  const privateScreens = new Set(['dashboard', 'profile', 'edit-profile', 'search', 'profile-setup', 'profile-success'])
+  const privateScreens = new Set(['dashboard', 'course-detail', 'profile', 'edit-profile', 'search', 'profile-setup', 'profile-success'])
   if (!userState.isAuthenticated && privateScreens.has(resolvedKey)) resolvedKey = 'login'
 
   Object.entries(screens).forEach(([key, el]) => {
@@ -120,7 +142,9 @@ function syncAllUI() {
   if (headerName) headerName.textContent = userState.fullName || 'Iskolar'
   if (greeting) greeting.textContent = `Hello, ${userState.fullName || 'Iskolar'}!`
   renderHomeSections()
+  renderCourseDetail()
   renderMaterialsFeed()
+  renderNotificationsList()
   syncProfileView()
 }
 
@@ -129,6 +153,8 @@ let currentAuthUser = null
 let lmsRealtimeChannel = null
 let lmsRealtimeUserId = null
 let realtimeRefreshTimeout = null
+let taskAlertInterval = null
+let taskAlertErrorShown = false
 
 function stopLmsRealtime() {
   if (realtimeRefreshTimeout) {
@@ -140,6 +166,10 @@ function stopLmsRealtime() {
     lmsRealtimeChannel = null
   }
   lmsRealtimeUserId = null
+  if (taskAlertInterval) {
+    clearInterval(taskAlertInterval)
+    taskAlertInterval = null
+  }
 }
 
 function startLmsRealtime(userId) {
@@ -160,11 +190,29 @@ function startLmsRealtime(userId) {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'courses' }, refresh)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'enrollments' }, refresh)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'presentations' }, refresh)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'exercises' }, refresh)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'submissions' }, refresh)
     .subscribe((status) => {
       if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
         showToast('Live course updates could not connect. Refresh the page to retry.')
       }
     })
+
+  taskAlertInterval = setInterval(async () => {
+    if (document.visibilityState !== 'visible' || currentAuthUser?.id !== userId) return
+    try {
+      const notifications = await fetchTaskNotifications()
+      if (currentAuthUser?.id !== userId) return
+      replaceNotificationsData(notifications)
+      renderNotificationsList()
+      taskAlertErrorShown = false
+    } catch (error) {
+      if (!taskAlertErrorShown) {
+        showToast(error.message || 'Could not refresh task reminders.')
+        taskAlertErrorShown = true
+      }
+    }
+  }, 60_000)
 }
 
 async function loadLmsData(authUser) {
@@ -179,10 +227,13 @@ async function loadLmsData(authUser) {
     userState.contactNumber = lmsData.contactNumber
     userState.program = lmsData.program
     userState.yearLevel = lmsData.yearLevel
-    replaceLmsData(lmsData.courses, lmsData.materials)
+    replaceLmsData(lmsData.courses, lmsData.materials, lmsData.notifications)
     saveState()
     populateSetupForm()
     syncAllUI()
+    if (document.getElementById('screen-course-detail')?.classList.contains('active')) {
+      void refreshSelectedCourseMembers()
+    }
   } catch (error) {
     if (requestId !== lmsRequestId) return
     clearLmsData()
@@ -229,7 +280,15 @@ initSignupScreen(goToScreen, () => {
   syncAllUI()
 })
 initProfileSetupScreen(goToScreen, syncAllUI)
-initHomeEvents(goToScreen, switchTab, () => {
+initHomeEvents(
+  goToScreen,
+  switchTab,
+  () => {
+    if (currentAuthUser) return loadLmsData(currentAuthUser)
+  },
+  (courseId) => openCourseDetail(courseId, goToScreen)
+)
+initCourseScreen(goToScreen, () => {
   if (currentAuthUser) return loadLmsData(currentAuthUser)
 })
 initMaterialsScreen()
@@ -248,6 +307,7 @@ onAuthStateChange((event, session) => {
     void loadLmsData(session.user)
   } else if (event === 'INITIAL_SESSION' || event === 'SIGNED_OUT') {
     currentAuthUser = null
+    clearSelectedCourse()
     stopLmsRealtime()
     lmsRequestId += 1
     clearLmsData()

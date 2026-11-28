@@ -11,6 +11,7 @@ const STORAGE_KEY = 'elevora_frontend_state_v1'
 const defaultUserState = {
   isAuthenticated: false,
   hasCompletedSetup: false,
+  id: '',
   fullName: '',
   email: '',
   studentId: '',
@@ -47,10 +48,16 @@ export const userState = persisted.user
 export const materialsData = []
 export const activitiesData = persisted.activities
 export const coursesData = []
+export const lmsNotificationsData = []
 
-export function replaceLmsData(courses, materials) {
+export function replaceNotificationsData(notifications) {
+  lmsNotificationsData.splice(0, lmsNotificationsData.length, ...notifications)
+}
+
+export function replaceLmsData(courses, materials, notifications = []) {
   coursesData.splice(0, coursesData.length, ...courses)
   materialsData.splice(0, materialsData.length, ...materials)
+  replaceNotificationsData(notifications)
 }
 
 export function clearLmsData() {
@@ -86,6 +93,7 @@ export function setUserFromAuth(authUser) {
   Object.assign(userState, defaultUserState, {
     isAuthenticated: true,
     hasCompletedSetup: true,
+    id: authUser.id,
     fullName: metadata.full_name || metadata.name || '',
     email: authUser.email || '',
     studentId: metadata.student_id || '',

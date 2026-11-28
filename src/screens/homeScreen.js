@@ -116,10 +116,10 @@ export function renderHomeSections() {
       : coursesData
       .map(
         (c) => `
-        <div class="min-w-[205px] max-w-[205px] bg-white rounded-2xl p-3.5 border border-[#E5E0F0] shadow-card flex flex-col justify-between">
+        <button type="button" data-open-course="${escapeHtml(c.id)}" class="min-w-[205px] max-w-[205px] bg-white rounded-2xl p-3.5 border border-[#E5E0F0] shadow-card flex flex-col justify-between text-left hover:border-elevora-purple/50 transition">
           <h3 class="font-display text-[13px] font-bold text-elevora-ink leading-snug line-clamp-2">${escapeHtml(c.title)}</h3>
           <p class="text-[11px] text-elevora-inkMuted mt-2 truncate">${escapeHtml(c.uploader)}</p>
-        </div>
+        </button>
       `
       )
       .join('')
@@ -148,7 +148,7 @@ export function renderHomeSections() {
         <div class="bg-white rounded-2xl p-4 border border-[#E5E0F0] shadow-card">
           <div class="flex items-start justify-between gap-2">
             <div>
-              <h3 class="font-display text-sm font-bold text-elevora-ink">${escapeHtml(c.title)}</h3>
+              <button type="button" data-open-course="${escapeHtml(c.id)}" class="font-display text-sm font-bold text-elevora-ink text-left hover:text-elevora-purple">${escapeHtml(c.title)}</button>
               <p class="text-xs text-elevora-inkMuted mt-0.5">${escapeHtml(c.uploader)}</p>
               ${c.description ? `<p class="text-xs text-elevora-inkMuted mt-2">${escapeHtml(c.description)}</p>` : ''}
             </div>
@@ -217,7 +217,7 @@ export function renderHomeSections() {
   })
 }
 
-export function initHomeEvents(goToScreen, switchTab, refreshLmsData) {
+export function initHomeEvents(goToScreen, switchTab, refreshLmsData, openCourseDetail) {
   document.getElementById('home-quick-upload')?.addEventListener('click', () => {
     openModal('upload-modal')
   })
@@ -264,6 +264,16 @@ export function initHomeEvents(goToScreen, switchTab, refreshLmsData) {
   })
 
   const coursesList = document.getElementById('all-courses-list')
+  const homeCoursesList = document.getElementById('home-courses-list')
+
+  const handleCourseOpen = (event) => {
+    const button = event.target.closest('[data-open-course]')
+    if (button) void openCourseDetail(button.dataset.openCourse)
+  }
+
+  coursesList?.addEventListener('click', handleCourseOpen)
+  homeCoursesList?.addEventListener('click', handleCourseOpen)
+
   coursesList?.addEventListener('submit', async (event) => {
     const form = event.target.closest('form[data-course-upload]')
     if (!form) return

@@ -1,5 +1,11 @@
-import { activitiesData, coursesData, materialsData } from '../utils/store.js'
+import {
+  activitiesData,
+  coursesData,
+  lmsNotificationsData,
+  materialsData,
+} from '../utils/store.js'
 import { showToast, openModal, closeModal, escapeHtml } from './uiHelpers.js'
+import { markTaskNotificationRead } from '../services/lms.js'
 
 export function modalsAndSearchTemplate() {
   return `
@@ -98,6 +104,68 @@ export function modalsAndSearchTemplate() {
   `
 }
 
+export function renderNotificationsList() {
+  const notificationsList = document.getElementById('notifications-list')
+  if (!notificationsList) return
+
+  notificationsList.replaceChildren()
+  const unreadCount = lmsNotificationsData.filter((notification) => !notification.is_read).length
+  const badge = document.getElementById('notifications-unread-count')
+  if (badge) {
+    badge.textContent = unreadCount > 9 ? '9+' : String(unreadCount)
+    badge.classList.toggle('hidden', unreadCount === 0)
+  }
+
+  if (lmsNotificationsData.length === 0 && activitiesData.length === 0) {
+    const emptyState = document.createElement('p')
+    emptyState.className = 'text-xs text-elevora-inkMuted text-center py-5'
+    emptyState.textContent = "You're all caught up."
+    notificationsList.append(emptyState)
+    return
+  }
+
+  lmsNotificationsData.forEach((notification) => {
+    const overdue = notification.notification_type === 'overdue_warning'
+    const item = document.createElement('button')
+    item.type = 'button'
+    item.dataset.taskNotificationId = notification.id
+    item.className = `w-full text-left rounded-2xl p-3.5 border ${
+      overdue ? 'border-red-200 bg-red-50' : 'border-amber-200 bg-amber-50'
+    } ${notification.is_read ? 'opacity-60' : ''}`
+
+    const title = document.createElement('p')
+    title.className = `text-xs font-bold ${overdue ? 'text-red-700' : 'text-amber-800'}`
+    title.textContent = notification.title
+
+    const message = document.createElement('p')
+    message.className = 'text-xs text-elevora-ink mt-1'
+    message.textContent = notification.message
+
+    const time = document.createElement('p')
+    time.className = 'text-[10px] text-elevora-inkMuted mt-1.5'
+    time.textContent = `${new Date(notification.created_at).toLocaleString()}${notification.is_read ? ' · Read' : ' · Tap to mark read'}`
+
+    item.append(title, message, time)
+    notificationsList.append(item)
+  })
+
+  activitiesData.slice(0, 5).forEach((activity) => {
+    const item = document.createElement('div')
+    item.className = 'bg-elevora-surface rounded-2xl p-3.5 border border-[#E5E0F0]'
+
+    const title = document.createElement('p')
+    title.className = 'text-xs font-semibold text-elevora-ink'
+    title.textContent = activity.title
+
+    const time = document.createElement('p')
+    time.className = 'text-[11px] text-elevora-inkMuted mt-1'
+    time.textContent = activity.time
+
+    item.append(title, time)
+    notificationsList.append(item)
+  })
+}
+
 export function initModalsAndSearch(onMaterialUploaded) {
   document.querySelectorAll('[data-close-modal]').forEach((btn) => {
     btn.addEventListener('click', () => closeModal(btn.dataset.closeModal))
@@ -116,32 +184,26 @@ export function initModalsAndSearch(onMaterialUploaded) {
   document.getElementById('open-notifications-btn')?.addEventListener('click', () => {
     const notificationsList = document.getElementById('notifications-list')
     if (!notificationsList) throw new Error('Elevora could not find the notifications list.')
-
-    notificationsList.replaceChildren()
-    if (activitiesData.length === 0) {
-      const emptyState = document.createElement('p')
-      emptyState.className = 'text-xs text-elevora-inkMuted text-center py-5'
-      emptyState.textContent = "You're all caught up."
-      notificationsList.append(emptyState)
-    } else {
-      activitiesData.slice(0, 5).forEach((activity) => {
-        const item = document.createElement('div')
-        item.className = 'bg-elevora-surface rounded-2xl p-3.5 border border-[#E5E0F0]'
-
-        const title = document.createElement('p')
-        title.className = 'text-xs font-semibold text-elevora-ink'
-        title.textContent = activity.title
-
-        const time = document.createElement('p')
-        time.className = 'text-[11px] text-elevora-inkMuted mt-1'
-        time.textContent = activity.time
-
-        item.append(title, time)
-        notificationsList.append(item)
-      })
-    }
-
+    renderNotificationsList()
     openModal('notifications-modal')
+  })
+
+  document.getElementById('notifications-list')?.addEventListener('click', async (event) => {
+    const item = event.target.closest('[data-task-notification-id]')
+    if (!item) return
+
+    const notification = lmsNotificationsData.find(
+      (record) => record.id === item.dataset.taskNotificationId
+    )
+    if (!notification || notification.is_read) return
+
+    try {
+      await markTaskNotificationRead(notification.id)
+      notification.is_read = true
+      renderNotificationsList()
+    } catch (error) {
+      showToast(error.message || 'Could not mark the reminder as read.')
+    }
   })
 
   // Storage is intentionally deferred from Stage 2, so do not save fake local uploads.
