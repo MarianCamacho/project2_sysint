@@ -1,5 +1,6 @@
 import { PRESET_AVATARS, userState, saveState, renderAvatarHtml } from '../utils/store.js'
 import { showToast } from '../components/uiHelpers.js'
+import { supabase } from '../supabaseClient.js'
 
 export function profileSetupScreenTemplate() {
   return `
@@ -165,7 +166,7 @@ export function initProfileSetupScreen(goToScreen, onSetupDone) {
     })
   })
 
-  document.getElementById('profile-setup-form')?.addEventListener('submit', (e) => {
+  document.getElementById('profile-setup-form')?.addEventListener('submit', async (e) => {
     e.preventDefault()
     const name = document.getElementById('setup-name').value.trim()
     const email = document.getElementById('setup-email').value.trim()
@@ -174,6 +175,34 @@ export function initProfileSetupScreen(goToScreen, onSetupDone) {
 
     if (!name || !email || !program) {
       showToast('Please complete your name, email, and program.')
+      return
+    }
+
+    const submitButton = e.target.querySelector('button[type="submit"]')
+    submitButton.disabled = true
+    try {
+      const { data: { user }, error: userError } = await supabase.auth.getUser()
+      if (userError) throw userError
+      if (!user) throw new Error('Sign in again before saving your profile.')
+
+      const { error } = await supabase
+        .from('profiles')
+        .update({
+          full_name: name,
+          contact_number: contact || null,
+          college_program: program,
+          year_level: userState.role === 'Student'
+            ? document.getElementById('setup-year').value
+            : null,
+        })
+        .eq('id', user.id)
+        .select('id')
+        .single()
+
+      if (error) throw error
+    } catch (error) {
+      showToast(error.message || 'Could not save your profile.')
+      submitButton.disabled = false
       return
     }
 
@@ -187,6 +216,7 @@ export function initProfileSetupScreen(goToScreen, onSetupDone) {
     }
     userState.hasCompletedSetup = true
     saveState()
+    submitButton.disabled = false
     onSetupDone()
     goToScreen('screen-profile-success')
   })

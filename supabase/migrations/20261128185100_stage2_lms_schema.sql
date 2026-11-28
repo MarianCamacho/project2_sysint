@@ -18,15 +18,73 @@ do $$ begin
 exception when duplicate_object then null;
 end $$;
 
+-- Safely reconcile a possible Stage 1 schema before creating any missing Stage 2 objects.
+-- Drop existing application policies first; the policy declarations below are recreated.
+do $$
+declare
+  policy_row record;
+begin
+  for policy_row in
+    select schemaname, tablename, policyname
+    from pg_policies
+    where schemaname = 'public'
+      and tablename in (
+        'profiles', 'courses', 'enrollments', 'learning_materials',
+        'presentations', 'exercises', 'submissions', 'submission_reviews'
+      )
+  loop
+    execute format(
+      'drop policy if exists %I on %I.%I',
+      policy_row.policyname,
+      policy_row.schemaname,
+      policy_row.tablename
+    );
+  end loop;
+end;
+$$;
+
 create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   role public.account_role not null default 'student',
   full_name text,
   student_id text,
+  contact_number text,
+  college_program text,
+  year_level text default '1st Year',
   created_at timestamptz not null default now(),
   constraint profiles_full_name_length check (full_name is null or length(full_name) <= 160),
   constraint profiles_student_id_length check (student_id is null or length(student_id) <= 80)
 );
+
+-- Convert the original text-based role column, if present, to the account_role enum.
+do $$
+begin
+  if exists (
+    select 1
+    from information_schema.columns
+    where table_schema = 'public'
+      and table_name = 'profiles'
+      and column_name = 'role'
+  ) then
+    alter table public.profiles add column if not exists role_new public.account_role;
+
+    execute $role_update$
+      update public.profiles
+      set role_new = case
+        when lower(trim(role::text)) in ('professor', 'instructor') then 'instructor'::public.account_role
+        else 'student'::public.account_role
+      end
+    $role_update$;
+
+    alter table public.profiles alter column role_new set default 'student';
+    alter table public.profiles alter column role_new set not null;
+    alter table public.profiles drop column role;
+    alter table public.profiles rename column role_new to role;
+  else
+    alter table public.profiles add column role public.account_role not null default 'student';
+  end if;
+end;
+$$;
 
 create table if not exists public.courses (
   id uuid primary key default gen_random_uuid(),
@@ -38,6 +96,42 @@ create table if not exists public.courses (
   updated_at timestamptz not null default now()
 );
 
+alter table public.courses
+  add column if not exists instructor_id uuid references public.profiles(id) on delete restrict,
+  add column if not exists is_published boolean not null default false,
+  add column if not exists updated_at timestamptz not null default now();
+
+do $$
+begin
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public'
+      and table_name = 'courses'
+      and column_name = 'professor_id'
+  ) then
+    execute 'update public.courses set instructor_id = professor_id where instructor_id is null';
+  end if;
+end;
+$$;
+
+do $$
+begin
+  if not exists (
+    select 1
+    where to_regclass('public.courses') is not null
+      and not exists (
+        select 1
+        from public.courses
+        where instructor_id is null
+      )
+  ) then
+    return;
+  end if;
+
+  alter table public.courses alter column instructor_id set not null;
+end;
+$$;
+
 create table if not exists public.enrollments (
   id uuid primary key default gen_random_uuid(),
   course_id uuid not null references public.courses(id) on delete cascade,
@@ -45,6 +139,42 @@ create table if not exists public.enrollments (
   enrolled_at timestamptz not null default now(),
   constraint enrollments_course_student_unique unique (course_id, student_id)
 );
+
+alter table public.enrollments
+  add column if not exists student_id uuid references public.profiles(id) on delete cascade;
+
+do $$
+begin
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public'
+      and table_name = 'enrollments'
+      and column_name = 'user_id'
+  ) then
+    execute 'update public.enrollments set student_id = user_id where student_id is null';
+  end if;
+end;
+$$;
+
+do $$
+begin
+  if not exists (select 1 from public.enrollments where student_id is null) then
+    alter table public.enrollments alter column student_id set not null;
+  end if;
+
+  if not exists (
+    select 1
+    from pg_constraint
+    where conrelid = 'public.enrollments'::regclass
+      and contype = 'u'
+      and conname = 'enrollments_course_student_unique'
+  ) then
+    alter table public.enrollments
+      add constraint enrollments_course_student_unique
+      unique (course_id, student_id);
+  end if;
+end;
+$$;
 
 -- General learning materials are visible to every authenticated user.
 -- storage_path is metadata for a later Storage stage; this migration creates no bucket.
@@ -56,6 +186,36 @@ create table if not exists public.learning_materials (
   storage_path text,
   created_at timestamptz not null default now()
 );
+
+alter table public.learning_materials
+  add column if not exists uploaded_by uuid references public.profiles(id) on delete restrict,
+  add column if not exists storage_path text;
+
+do $$
+begin
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public'
+      and table_name = 'learning_materials'
+      and column_name = 'uploader_id'
+  ) then
+    execute 'update public.learning_materials set uploaded_by = uploader_id where uploaded_by is null';
+  end if;
+
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public'
+      and table_name = 'learning_materials'
+      and column_name = 'file_path'
+  ) then
+    execute 'update public.learning_materials set storage_path = file_path where storage_path is null';
+  end if;
+
+  if not exists (select 1 from public.learning_materials where uploaded_by is null) then
+    alter table public.learning_materials alter column uploaded_by set not null;
+  end if;
+end;
+$$;
 
 create table if not exists public.presentations (
   id uuid primary key default gen_random_uuid(),
@@ -475,8 +635,10 @@ revoke all on table public.profiles, public.courses, public.enrollments,
   public.learning_materials, public.presentations, public.exercises,
   public.submissions, public.submission_reviews from anon, authenticated;
 
-grant select (id, role, full_name) on public.profiles to authenticated;
-grant update (full_name, student_id) on public.profiles to authenticated;
+grant select (id, role, full_name, contact_number, college_program, year_level)
+  on public.profiles to authenticated;
+grant update (full_name, student_id, contact_number, college_program, year_level)
+  on public.profiles to authenticated;
 
 grant select on public.courses to authenticated;
 grant insert (title, description, is_published) on public.courses to authenticated;

@@ -1,5 +1,5 @@
-import { userState, materialsData, activitiesData, coursesData, saveState } from '../utils/store.js'
-import { showToast, openModal, closeModal } from './uiHelpers.js'
+import { activitiesData, coursesData, materialsData } from '../utils/store.js'
+import { showToast, openModal, closeModal, escapeHtml } from './uiHelpers.js'
 
 export function modalsAndSearchTemplate() {
   return `
@@ -144,46 +144,10 @@ export function initModalsAndSearch(onMaterialUploaded) {
     openModal('notifications-modal')
   })
 
-  // Upload Material Handler (Strips raw file extension from displayed title)
+  // Storage is intentionally deferred from Stage 2, so do not save fake local uploads.
   document.getElementById('upload-material-form')?.addEventListener('submit', (e) => {
     e.preventDefault()
-    const fileInput = document.getElementById('upload-file-input')
-    const titleInput = document.getElementById('upload-title-input')
-    const descInput = document.getElementById('upload-desc-input')
-
-    const file = fileInput.files?.[0]
-    if (!file) {
-      showToast('Please select a file from your device.')
-      return
-    }
-
-    const ext = (file.name.split('.').pop() || 'FILE').toUpperCase()
-    const cleanTitle = titleInput.value.trim().replace(/\.[^/.]+$/, '')
-    const sizeKb = Math.max(1, Math.round(file.size / 1024))
-    const sizeLabel = sizeKb > 1024 ? `${(sizeKb / 1024).toFixed(1)} MB` : `${sizeKb} KB`
-
-    materialsData.unshift({
-      id: `mat-${Date.now()}`,
-      title: cleanTitle,
-      fileType: ext,
-      size: sizeLabel,
-      description: descInput.value.trim(),
-      uploaderName: userState.fullName || 'Elevora Member',
-      uploaderEmail: userState.email,
-      uploaderRole: userState.role,
-      uploadedAt: 'Just now',
-    })
-
-    activitiesData.unshift({
-      title: `Shared "${cleanTitle}"`,
-      time: 'Just now',
-    })
-
-    saveState()
-    e.target.reset()
-    closeModal('upload-modal')
-    onMaterialUploaded()
-    showToast(`"${cleanTitle}" shared with Elevora!`)
+    showToast('File uploads will be available after Supabase Storage is configured.')
   })
 
   // Dedicated Search Screen Input
@@ -199,7 +163,7 @@ export function initModalsAndSearch(onMaterialUploaded) {
     const matchedCourses = coursesData.filter((c) => c.title.toLowerCase().includes(q) || c.uploader.toLowerCase().includes(q))
 
     if (matchedMats.length === 0 && matchedCourses.length === 0) {
-      resultsEl.innerHTML = `<p class="text-xs text-elevora-inkMuted text-center mt-8">No results found for "${e.target.value}".</p>`
+      resultsEl.innerHTML = `<p class="text-xs text-elevora-inkMuted text-center mt-8">No results found for "${escapeHtml(e.target.value)}".</p>`
       return
     }
 
@@ -208,8 +172,8 @@ export function initModalsAndSearch(onMaterialUploaded) {
         (m) => `
         <div class="bg-white rounded-2xl p-3.5 border border-[#E5E0F0]">
           <span class="text-[10px] font-bold text-elevora-purple uppercase">${m.fileType} Material</span>
-          <p class="font-display text-xs font-bold text-elevora-ink mt-0.5">${m.title}</p>
-          <p class="text-[11px] text-elevora-inkMuted">${m.uploaderName} • ${m.uploaderRole}</p>
+          <p class="font-display text-xs font-bold text-elevora-ink mt-0.5">${escapeHtml(m.title)}</p>
+          <p class="text-[11px] text-elevora-inkMuted">${escapeHtml(m.uploaderName)} • ${escapeHtml(m.uploaderRole)}</p>
         </div>
       `
       ),
@@ -217,8 +181,8 @@ export function initModalsAndSearch(onMaterialUploaded) {
         (c) => `
         <div class="bg-white rounded-2xl p-3.5 border border-[#E5E0F0]">
           <span class="text-[10px] font-bold text-elevora-amber uppercase">Course</span>
-          <p class="font-display text-xs font-bold text-elevora-ink mt-0.5">${c.title}</p>
-          <p class="text-[11px] text-elevora-inkMuted">${c.uploader}</p>
+          <p class="font-display text-xs font-bold text-elevora-ink mt-0.5">${escapeHtml(c.title)}</p>
+          <p class="text-[11px] text-elevora-inkMuted">${escapeHtml(c.uploader)}</p>
         </div>
       `
       ),

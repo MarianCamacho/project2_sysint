@@ -1,5 +1,5 @@
 import { materialsData, userState } from '../../utils/store.js'
-import { showToast, openModal } from '../../components/uiHelpers.js'
+import { showToast, openModal, escapeHtml } from '../../components/uiHelpers.js'
 
 let currentFilter = 'all'
 let currentTypeFilter = 'ALL'
@@ -50,6 +50,10 @@ export function renderMaterialsFeed() {
 
   const filtered = materialsData.filter((item) => {
     if (currentFilter === 'mine' && item.uploaderEmail !== userState.email) return false
+    if (currentFilter === 'recent') {
+      const uploadedAt = new Date(item.createdAt)
+      if (Number.isNaN(uploadedAt.getTime()) || Date.now() - uploadedAt.getTime() > 7 * 24 * 60 * 60 * 1000) return false
+    }
     if (currentTypeFilter === 'PDF' && item.fileType !== 'PDF') return false
     if (currentTypeFilter === 'PPT' && !['PPT', 'PPTX'].includes(item.fileType)) return false
     if (currentTypeFilter === 'DOC' && !['DOC', 'DOCX'].includes(item.fileType)) return false
@@ -77,18 +81,18 @@ export function renderMaterialsFeed() {
       <article class="bg-white rounded-2xl p-4 border border-[#E5E0F0] shadow-card">
         <div class="flex items-start gap-3">
           <div class="w-10 h-10 rounded-xl bg-elevora-purpleLight text-elevora-purple font-display font-extrabold text-[11px] flex items-center justify-center shrink-0">
-            ${m.fileType}
+            ${escapeHtml(m.fileType)}
           </div>
           <div class="min-w-0 flex-1">
             <!-- Clean Title Only (No Raw File Extension) -->
-            <h3 class="font-display text-sm font-bold text-elevora-ink leading-snug">${m.title}</h3>
-            ${m.description ? `<p class="text-xs text-elevora-inkMuted mt-0.5 line-clamp-2">${m.description}</p>` : ''}
+            <h3 class="font-display text-sm font-bold text-elevora-ink leading-snug">${escapeHtml(m.title)}</h3>
+            ${m.description ? `<p class="text-xs text-elevora-inkMuted mt-0.5 line-clamp-2">${escapeHtml(m.description)}</p>` : ''}
             <div class="flex items-center gap-2 mt-2 text-[11px] text-elevora-inkMuted">
-              <span class="font-semibold text-elevora-ink">${m.uploaderName}</span>
-              <span class="px-1.5 py-0.5 rounded bg-elevora-purpleSoft text-elevora-purple font-bold text-[10px]">${m.uploaderRole}</span>
-              <span>• ${m.size}</span>
+              <span class="font-semibold text-elevora-ink">${escapeHtml(m.uploaderName)}</span>
+              <span class="px-1.5 py-0.5 rounded bg-elevora-purpleSoft text-elevora-purple font-bold text-[10px]">${escapeHtml(m.uploaderRole)}</span>
+              <span>• ${escapeHtml(m.size)}</span>
             </div>
-            <p class="text-[10px] text-elevora-inkMuted mt-0.5">${m.uploadedAt}</p>
+            <p class="text-[10px] text-elevora-inkMuted mt-0.5">${escapeHtml(m.uploadedAt)}</p>
           </div>
         </div>
 
@@ -118,23 +122,14 @@ export function renderMaterialsFeed() {
 
   listEl.querySelectorAll('[data-download-id]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const mat = materialsData.find((x) => x.id === btn.dataset.downloadId)
-      if (!mat) return
-      const blob = new Blob([`Elevora Learning Material: ${mat.title}\nUploaded by: ${mat.uploaderName}`], { type: 'text/plain' })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = mat.title
-      a.click()
-      URL.revokeObjectURL(url)
-      showToast(`Downloaded "${mat.title}"`)
+      showToast('File downloads will be available after Supabase Storage is configured.')
     })
   })
 }
 
 export function initMaterialsScreen() {
   document.getElementById('materials-upload-btn')?.addEventListener('click', () => {
-    openModal('upload-modal')
+    showToast('File uploads will be available after Supabase Storage is configured.')
   })
 
   document.getElementById('materials-search-input')?.addEventListener('input', (e) => {

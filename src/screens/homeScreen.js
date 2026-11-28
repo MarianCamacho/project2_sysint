@@ -1,6 +1,12 @@
 import { userState, coursesData, activitiesData, renderAvatarHtml, setUserFromAuth } from '../utils/store.js'
-import { showToast, openModal } from '../components/uiHelpers.js'
+import { showToast, openModal, escapeHtml } from '../components/uiHelpers.js'
 import { signOutUser, getAuthErrorMessage } from '../services/auth.js'
+import {
+  createCourse,
+  getCourseDocumentUrl,
+  joinCourse,
+  uploadCourseDocument,
+} from '../services/lms.js'
 
 export function homeTabsTemplate() {
   return `
@@ -44,6 +50,25 @@ export function homeTabsTemplate() {
     <div id="tab-learning" class="tab-panel">
       <h2 class="font-display text-lg font-extrabold text-elevora-ink mb-1">My Learning</h2>
       <p class="text-xs text-elevora-inkMuted mb-4">Your active courses and enrolled classes.</p>
+
+      <div id="instructor-course-tools" class="hidden bg-white rounded-2xl p-4 border border-[#E5E0F0] shadow-card mb-4">
+        <h3 class="font-display text-sm font-bold text-elevora-ink mb-3">Create a Course</h3>
+        <form id="create-course-form" class="flex flex-col gap-2.5">
+          <input name="title" type="text" maxlength="200" required placeholder="Course title" aria-label="Course title" class="w-full min-h-[42px] px-3.5 rounded-xl bg-elevora-surface border border-[#E5E0F0] text-xs focus:outline-none focus:border-elevora-purple" />
+          <textarea name="description" rows="2" placeholder="Description (optional)" aria-label="Course description" class="w-full p-3.5 rounded-xl bg-elevora-surface border border-[#E5E0F0] text-xs focus:outline-none focus:border-elevora-purple"></textarea>
+          <button type="submit" class="w-full min-h-[44px] rounded-xl bg-elevora-purple text-white font-display font-bold text-xs">Create Course</button>
+        </form>
+        <p class="text-[11px] text-elevora-inkMuted mt-2">A join code will be created for your students.</p>
+      </div>
+
+      <div id="student-course-tools" class="hidden bg-white rounded-2xl p-4 border border-[#E5E0F0] shadow-card mb-4">
+        <h3 class="font-display text-sm font-bold text-elevora-ink mb-3">Join a Course</h3>
+        <form id="join-course-form" class="flex gap-2">
+          <input name="joinCode" type="text" maxlength="20" required placeholder="Enter course code" aria-label="Course join code" class="min-w-0 flex-1 min-h-[42px] px-3.5 rounded-xl bg-elevora-surface border border-[#E5E0F0] text-xs uppercase focus:outline-none focus:border-elevora-purple" />
+          <button type="submit" class="min-h-[42px] px-4 rounded-xl bg-elevora-purple text-white font-display font-bold text-xs">Join</button>
+        </form>
+      </div>
+
       <div id="all-courses-list" class="flex flex-col gap-3"></div>
     </div>
 
@@ -71,21 +96,29 @@ export function homeTabsTemplate() {
 }
 
 export function renderHomeSections() {
+  const instructorTools = document.getElementById('instructor-course-tools')
+  if (instructorTools) instructorTools.classList.toggle('hidden', userState.role !== 'Professor')
+  const studentTools = document.getElementById('student-course-tools')
+  if (studentTools) studentTools.classList.toggle('hidden', userState.role !== 'Student')
+
   const homeCourses = document.getElementById('home-courses-list')
   if (homeCourses) {
+    const emptyCoursesDescription = userState.role === 'Professor'
+      ? 'Create a course to share materials with your students.'
+      : 'Join a course with the code provided by your professor.'
     homeCourses.innerHTML = coursesData.length === 0
       ? `
         <div class="w-full bg-white rounded-2xl p-4 border border-dashed border-[#DCD5EE] text-center">
           <p class="font-display text-xs font-bold text-elevora-ink">No courses yet</p>
-          <p class="text-[11px] text-elevora-inkMuted mt-1">Your enrolled courses will appear here.</p>
+          <p class="text-[11px] text-elevora-inkMuted mt-1">${emptyCoursesDescription}</p>
         </div>
       `
       : coursesData
       .map(
         (c) => `
         <div class="min-w-[205px] max-w-[205px] bg-white rounded-2xl p-3.5 border border-[#E5E0F0] shadow-card flex flex-col justify-between">
-          <h3 class="font-display text-[13px] font-bold text-elevora-ink leading-snug line-clamp-2">${c.title}</h3>
-          <p class="text-[11px] text-elevora-inkMuted mt-2 truncate">${c.uploader}</p>
+          <h3 class="font-display text-[13px] font-bold text-elevora-ink leading-snug line-clamp-2">${escapeHtml(c.title)}</h3>
+          <p class="text-[11px] text-elevora-inkMuted mt-2 truncate">${escapeHtml(c.uploader)}</p>
         </div>
       `
       )
@@ -97,29 +130,56 @@ export function renderHomeSections() {
 
   const allCourses = document.getElementById('all-courses-list')
   if (allCourses) {
+    const emptyCoursesDescription = userState.role === 'Professor'
+      ? 'Create a course above to share materials with your students.'
+      : 'Enter a course code above to join your first course.'
     allCourses.innerHTML = coursesData.length === 0
       ? `
         <div class="bg-white rounded-2xl p-5 border border-dashed border-[#DCD5EE] text-center">
           <p class="font-display text-sm font-bold text-elevora-ink">No courses yet</p>
-          <p class="text-xs text-elevora-inkMuted mt-1">Your enrolled courses will appear here.</p>
+          <p class="text-xs text-elevora-inkMuted mt-1">${emptyCoursesDescription}</p>
         </div>
       `
       : coursesData
       .map(
-        (c) => `
+        (c) => {
+          const documents = c.documents || []
+          return `
         <div class="bg-white rounded-2xl p-4 border border-[#E5E0F0] shadow-card">
           <div class="flex items-start justify-between gap-2">
             <div>
-              <h3 class="font-display text-sm font-bold text-elevora-ink">${c.title}</h3>
-              <p class="text-xs text-elevora-inkMuted mt-0.5">${c.uploader}</p>
+              <h3 class="font-display text-sm font-bold text-elevora-ink">${escapeHtml(c.title)}</h3>
+              <p class="text-xs text-elevora-inkMuted mt-0.5">${escapeHtml(c.uploader)}</p>
+              ${c.description ? `<p class="text-xs text-elevora-inkMuted mt-2">${escapeHtml(c.description)}</p>` : ''}
             </div>
-            <span class="text-xs font-bold text-elevora-purple">${c.progress}%</span>
+            ${c.joinCode ? `<button type="button" data-copy-course-code="${escapeHtml(c.joinCode)}" class="shrink-0 rounded-lg bg-elevora-purpleSoft px-2.5 py-1.5 text-[10px] font-bold text-elevora-purple">Code: ${escapeHtml(c.joinCode)}</button>` : ''}
           </div>
-          <div class="w-full h-1.5 bg-[#ECE8F5] rounded-full overflow-hidden mt-3">
-            <div class="h-full bg-elevora-purple rounded-full" style="width:${c.progress}%"></div>
+          <div class="mt-4 border-t border-[#F2EFF9] pt-3">
+            <h4 class="text-xs font-bold text-elevora-ink mb-2">Course Documents</h4>
+            ${documents.length === 0
+              ? '<p class="text-[11px] text-elevora-inkMuted">No documents uploaded yet.</p>'
+              : `<div class="flex flex-col gap-2">${documents.map((document) => `
+                <div class="flex items-center gap-2 rounded-xl bg-elevora-surface p-2.5">
+                  <div class="min-w-0 flex-1">
+                    <p class="text-xs font-semibold text-elevora-ink truncate">${escapeHtml(document.title)}</p>
+                    <p class="text-[10px] text-elevora-inkMuted">${escapeHtml(document.fileType)}${document.uploadedAt ? ` • ${escapeHtml(document.uploadedAt)}` : ''}</p>
+                  </div>
+                  <button type="button" data-download-course-document="${escapeHtml(document.id)}" class="shrink-0 rounded-lg bg-elevora-purple px-3 py-2 text-[10px] font-bold text-white">Open</button>
+                </div>
+              `).join('')}</div>`}
           </div>
+          ${userState.role === 'Professor' ? `
+            <form data-course-upload="${escapeHtml(c.id)}" class="mt-4 border-t border-[#F2EFF9] pt-3 flex flex-col gap-2">
+              <label class="text-xs font-bold text-elevora-ink">Upload a document</label>
+              <input name="file" type="file" accept=".pdf,.ppt,.pptx,.doc,.docx,.jpg,.jpeg,.png" required class="w-full text-[11px] text-elevora-ink file:mr-2 file:rounded-lg file:border-0 file:bg-elevora-purpleLight file:px-3 file:py-2 file:font-bold file:text-elevora-purple" />
+              <input name="title" type="text" maxlength="200" required placeholder="Document title" aria-label="Document title" class="w-full min-h-[40px] px-3 rounded-xl bg-elevora-surface border border-[#E5E0F0] text-xs focus:outline-none focus:border-elevora-purple" />
+              <textarea name="description" rows="2" placeholder="Description (optional)" aria-label="Document description" class="w-full p-3 rounded-xl bg-elevora-surface border border-[#E5E0F0] text-xs focus:outline-none focus:border-elevora-purple"></textarea>
+              <button type="submit" class="w-full min-h-[42px] rounded-xl bg-elevora-purple text-white font-display font-bold text-xs">Upload to Course</button>
+            </form>
+          ` : ''}
         </div>
       `
+        }
       )
       .join('')
   }
@@ -157,13 +217,116 @@ export function renderHomeSections() {
   })
 }
 
-export function initHomeEvents(goToScreen, switchTab) {
+export function initHomeEvents(goToScreen, switchTab, refreshLmsData) {
   document.getElementById('home-quick-upload')?.addEventListener('click', () => {
     openModal('upload-modal')
   })
 
   document.querySelectorAll('[data-switch-tab]').forEach((btn) => {
     btn.addEventListener('click', () => switchTab(btn.dataset.switchTab))
+  })
+
+  document.getElementById('create-course-form')?.addEventListener('submit', async (event) => {
+    event.preventDefault()
+    const form = event.currentTarget
+    const submitButton = form.querySelector('button[type="submit"]')
+    submitButton.disabled = true
+    try {
+      const course = await createCourse(
+        form.elements.namedItem('title').value,
+        form.elements.namedItem('description').value
+      )
+      form.reset()
+      await refreshLmsData()
+      showToast(`Course created. Share join code ${course.course_join_code} with your students.`)
+    } catch (error) {
+      showToast(error.message || 'Could not create the course.')
+    } finally {
+      submitButton.disabled = false
+    }
+  })
+
+  document.getElementById('join-course-form')?.addEventListener('submit', async (event) => {
+    event.preventDefault()
+    const form = event.currentTarget
+    const submitButton = form.querySelector('button[type="submit"]')
+    submitButton.disabled = true
+    try {
+      const course = await joinCourse(form.elements.namedItem('joinCode').value)
+      form.reset()
+      await refreshLmsData()
+      showToast(`You joined "${course.course_title}".`)
+    } catch (error) {
+      showToast(error.message || 'Could not join the course.')
+    } finally {
+      submitButton.disabled = false
+    }
+  })
+
+  const coursesList = document.getElementById('all-courses-list')
+  coursesList?.addEventListener('submit', async (event) => {
+    const form = event.target.closest('form[data-course-upload]')
+    if (!form) return
+    event.preventDefault()
+
+    const submitButton = form.querySelector('button[type="submit"]')
+    const file = form.elements.namedItem('file').files?.[0]
+    submitButton.disabled = true
+    try {
+      await uploadCourseDocument({
+        courseId: form.dataset.courseUpload,
+        file,
+        title: form.elements.namedItem('title').value,
+        description: form.elements.namedItem('description').value,
+      })
+      form.reset()
+      await refreshLmsData()
+      showToast('Document uploaded to the course.')
+    } catch (error) {
+      showToast(error.message || 'Could not upload the document.')
+    } finally {
+      submitButton.disabled = false
+    }
+  })
+
+  coursesList?.addEventListener('click', async (event) => {
+    const copyButton = event.target.closest('[data-copy-course-code]')
+    if (copyButton) {
+      try {
+        await navigator.clipboard.writeText(copyButton.dataset.copyCourseCode)
+        showToast('Course code copied.')
+      } catch {
+        showToast(`Course join code: ${copyButton.dataset.copyCourseCode}`)
+      }
+      return
+    }
+
+    const downloadButton = event.target.closest('[data-download-course-document]')
+    if (!downloadButton) return
+
+    const documentRecord = coursesData
+      .flatMap((course) => course.documents || [])
+      .find((document) => document.id === downloadButton.dataset.downloadCourseDocument)
+
+    if (!documentRecord) {
+      showToast('That document is no longer available. Refresh the course list.')
+      return
+    }
+
+    const openedWindow = window.open('about:blank', '_blank')
+    if (!openedWindow) {
+      showToast('Allow pop-ups to open course documents.')
+      return
+    }
+    openedWindow.opener = null
+
+    try {
+      const signedUrl = await getCourseDocumentUrl(documentRecord.storagePath)
+      openedWindow.location.replace(signedUrl)
+    } catch (error) {
+      openedWindow.close()
+      showToast(error.message || 'Could not open the course document.')
+    }
   })
 
   document.getElementById('logout-btn')?.addEventListener('click', async (e) => {

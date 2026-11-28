@@ -1,5 +1,6 @@
 import { PRESET_AVATARS, userState, saveState, renderAvatarHtml } from '../../utils/store.js'
 import { showToast } from '../../components/uiHelpers.js'
+import { supabase } from '../../supabaseClient.js'
 
 
 export function profileScreensTemplate() {
@@ -181,21 +182,54 @@ export function initProfileScreens(goToScreen, onProfileUpdated) {
     reader.readAsDataURL(file)
   })
 
-  document.getElementById('edit-profile-form')?.addEventListener('submit', (e) => {
+  document.getElementById('edit-profile-form')?.addEventListener('submit', async (e) => {
     e.preventDefault()
-    userState.role = 'Student'
+    const submitButton = e.target.querySelector('button[type="submit"]')
+    const fullName = document.getElementById('edit-name').value.trim()
+    const contactNumber = document.getElementById('edit-contact').value.trim()
+    const program = document.getElementById('edit-program').value.trim()
+    const yearLevel = pendingRole === 'Student'
+      ? document.getElementById('edit-year').value
+      : null
+
+    submitButton.disabled = true
+    try {
+      const { data: { user }, error: userError } = await supabase.auth.getUser()
+      if (userError) throw userError
+      if (!user) throw new Error('Sign in again before saving your profile.')
+
+      const { error } = await supabase
+        .from('profiles')
+        .update({
+          full_name: fullName,
+          contact_number: contactNumber || null,
+          college_program: program,
+          year_level: yearLevel,
+        })
+        .eq('id', user.id)
+        .select('id')
+        .single()
+
+      if (error) throw error
+    } catch (error) {
+      showToast(error.message || 'Could not save your profile.')
+      submitButton.disabled = false
+      return
+    }
+
     userState.avatarType = pendingAvatar.type
     userState.avatarId = pendingAvatar.id
     userState.customAvatarUrl = pendingAvatar.customUrl
-    userState.fullName = document.getElementById('edit-name').value.trim()
-    userState.contactNumber = document.getElementById('edit-contact').value.trim()
-    userState.program = document.getElementById('edit-program').value.trim()
+    userState.fullName = fullName
+    userState.contactNumber = contactNumber
+    userState.program = program
     if (pendingRole === 'Student') {
-      userState.yearLevel = document.getElementById('edit-year').value
+      userState.yearLevel = yearLevel
     }
     saveState()
     onProfileUpdated()
     goToScreen('screen-profile')
     showToast('Profile changes saved!')
+    submitButton.disabled = false
   })
 }

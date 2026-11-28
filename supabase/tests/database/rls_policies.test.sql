@@ -35,7 +35,7 @@ values ('40000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-0000000
 insert into public.presentations (id, course_id, uploaded_by, kind, title) values
   ('50000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', 'student_work', 'Student One private presentation'),
   ('50000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000002', 'student_work', 'Student Two private presentation'),
-  ('50000000-0000-4000-8000-000000000003', '20000000-0000-4000-8000-000000000001', 'instructor_resource', 'Instructor presentation');
+  ('50000000-0000-4000-8000-000000000003', '30000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', 'instructor_resource', 'Instructor presentation');
 
 insert into public.exercises (id, course_id, title, is_published)
 values ('60000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000001', 'Published exercise', true);
@@ -82,7 +82,7 @@ select throws_ok(
   $$insert into public.enrollments (course_id, student_id) values ('30000000-0000-4000-8000-000000000001', auth.uid())$$,
   '42501',
   null,
-  'student cannot self-enroll without the future course-code flow'
+  'student cannot insert enrollments directly outside course-code redemption'
 );
 select throws_ok(
   $$insert into public.presentations (course_id, kind, title) values ('30000000-0000-4000-8000-000000000001', 'student_work', 'Unauthorized attempt')$$,
@@ -90,15 +90,17 @@ select throws_ok(
   null,
   'student cannot upload a course presentation without enrollment'
 );
-select is((
-  with attempted as (
-    update public.submission_reviews
-    set grade = 100
-    where submission_id = '70000000-0000-4000-8000-000000000001'
-    returning submission_id
-  )
-  select count(*)::int from attempted
-), 0, 'student cannot change an instructor review');
+with attempted as (
+  update public.submission_reviews
+  set grade = 100
+  where submission_id = '70000000-0000-4000-8000-000000000001'
+  returning submission_id
+)
+select is(
+  (select count(*)::int from attempted),
+  0,
+  'student cannot change an instructor review'
+);
 
 reset role;
 

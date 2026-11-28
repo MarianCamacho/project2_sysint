@@ -1,6 +1,9 @@
 import './style.css'
-import { userState, setUserFromAuth } from './utils/store.js'
+import { userState, setUserFromAuth, replaceLmsData, clearLmsData, saveState } from './utils/store.js'
 import { onAuthStateChange } from './services/auth.js'
+import { fetchLmsData } from './services/lms.js'
+import { supabase } from './supabaseClient.js'
+import { showToast } from './components/uiHelpers.js'
 import { toastTemplate } from './components/toast.js'
 import { bottomNavTemplate } from './components/bottomNav.js'
 import { modalsAndSearchTemplate, initModalsAndSearch } from './components/modals.js'
@@ -121,6 +124,73 @@ function syncAllUI() {
   syncProfileView()
 }
 
+let lmsRequestId = 0
+let currentAuthUser = null
+let lmsRealtimeChannel = null
+let lmsRealtimeUserId = null
+let realtimeRefreshTimeout = null
+
+function stopLmsRealtime() {
+  if (realtimeRefreshTimeout) {
+    clearTimeout(realtimeRefreshTimeout)
+    realtimeRefreshTimeout = null
+  }
+  if (lmsRealtimeChannel) {
+    void supabase.removeChannel(lmsRealtimeChannel)
+    lmsRealtimeChannel = null
+  }
+  lmsRealtimeUserId = null
+}
+
+function startLmsRealtime(userId) {
+  if (lmsRealtimeUserId === userId) return
+  stopLmsRealtime()
+  lmsRealtimeUserId = userId
+
+  const refresh = () => {
+    if (realtimeRefreshTimeout) clearTimeout(realtimeRefreshTimeout)
+    realtimeRefreshTimeout = setTimeout(() => {
+      realtimeRefreshTimeout = null
+      if (currentAuthUser?.id === userId) void loadLmsData(currentAuthUser)
+    }, 150)
+  }
+
+  lmsRealtimeChannel = supabase
+    .channel(`lms-updates-${userId}`)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'courses' }, refresh)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'enrollments' }, refresh)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'presentations' }, refresh)
+    .subscribe((status) => {
+      if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        showToast('Live course updates could not connect. Refresh the page to retry.')
+      }
+    })
+}
+
+async function loadLmsData(authUser) {
+  const requestId = ++lmsRequestId
+
+  try {
+    const lmsData = await fetchLmsData(authUser)
+    if (requestId !== lmsRequestId) return
+
+    userState.role = lmsData.role
+    if (lmsData.fullName) userState.fullName = lmsData.fullName
+    userState.contactNumber = lmsData.contactNumber
+    userState.program = lmsData.program
+    userState.yearLevel = lmsData.yearLevel
+    replaceLmsData(lmsData.courses, lmsData.materials)
+    saveState()
+    populateSetupForm()
+    syncAllUI()
+  } catch (error) {
+    if (requestId !== lmsRequestId) return
+    clearLmsData()
+    syncAllUI()
+    showToast(error.message || 'Could not load courses and learning materials.')
+  }
+}
+
 document.querySelectorAll('[data-nav], [data-go]').forEach((btn) => {
   btn.addEventListener('click', () => {
     const target = btn.dataset.nav || btn.dataset.go
@@ -159,7 +229,9 @@ initSignupScreen(goToScreen, () => {
   syncAllUI()
 })
 initProfileSetupScreen(goToScreen, syncAllUI)
-initHomeEvents(goToScreen, switchTab)
+initHomeEvents(goToScreen, switchTab, () => {
+  if (currentAuthUser) return loadLmsData(currentAuthUser)
+})
 initMaterialsScreen()
 initProfileScreens(goToScreen, syncAllUI)
 initModalsAndSearch(syncAllUI)
@@ -168,10 +240,17 @@ syncAllUI()
 
 onAuthStateChange((event, session) => {
   if (session?.user) {
+    currentAuthUser = session.user
     setUserFromAuth(session.user)
+    startLmsRealtime(session.user.id)
     populateSetupForm()
     syncAllUI()
+    void loadLmsData(session.user)
   } else if (event === 'INITIAL_SESSION' || event === 'SIGNED_OUT') {
+    currentAuthUser = null
+    stopLmsRealtime()
+    lmsRequestId += 1
+    clearLmsData()
     setUserFromAuth(null)
     syncAllUI()
   }

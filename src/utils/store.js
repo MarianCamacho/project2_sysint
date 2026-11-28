@@ -26,7 +26,7 @@ const defaultUserState = {
 function loadPersistedState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return { user: { ...defaultUserState }, materials: [], activities: [], courses: [] }
+    if (!raw) return { user: { ...defaultUserState }, activities: [] }
     const parsed = JSON.parse(raw)
     const savedUser = { ...defaultUserState, ...(parsed.user || {}) }
     delete savedUser.password
@@ -34,21 +34,28 @@ function loadPersistedState() {
     savedUser.role = 'Student'
     return {
       user: savedUser,
-      materials: Array.isArray(parsed.materials) ? parsed.materials : [],
       activities: Array.isArray(parsed.activities) ? parsed.activities : [],
-      courses: Array.isArray(parsed.courses) ? parsed.courses : [],
     }
   } catch {
-    return { user: { ...defaultUserState }, materials: [], activities: [], courses: [] }
+    return { user: { ...defaultUserState }, activities: [] }
   }
 }
 
 const persisted = loadPersistedState()
 
 export const userState = persisted.user
-export const materialsData = persisted.materials
+export const materialsData = []
 export const activitiesData = persisted.activities
-export const coursesData = persisted.courses
+export const coursesData = []
+
+export function replaceLmsData(courses, materials) {
+  coursesData.splice(0, coursesData.length, ...courses)
+  materialsData.splice(0, materialsData.length, ...materials)
+}
+
+export function clearLmsData() {
+  replaceLmsData([], [])
+}
 
 export function saveState() {
   try {
@@ -58,9 +65,7 @@ export function saveState() {
       STORAGE_KEY,
       JSON.stringify({
         user: savedUser,
-        materials: materialsData,
         activities: activitiesData,
-        courses: coursesData,
       })
     )
   } catch {}

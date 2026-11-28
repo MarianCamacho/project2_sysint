@@ -4,6 +4,16 @@ export function showToast(message) {
   showToastBanner(message)
 }
 
+export function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (character) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  })[character])
+}
+
 export function openModal(modalId) {
   const modal = document.getElementById(modalId)
   if (!modal) return
