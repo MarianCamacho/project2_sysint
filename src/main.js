@@ -1,10 +1,12 @@
 import './style.css'
 import {
   userState,
+  coursesData,
   setUserFromAuth,
   replaceLmsData,
   replaceNotificationsData,
   clearLmsData,
+  setLmsDataLoading,
   saveState,
 } from './utils/store.js'
 import { onAuthStateChange } from './services/auth.js'
@@ -31,10 +33,23 @@ import {
   openCourseDetail,
   refreshSelectedCourseMembers,
   renderCourseDetail,
+  getSelectedCourseId,
 } from './screens/courseScreen.js'
-import { materialsTabTemplate, renderMaterialsFeed, initMaterialsScreen } from './screens/Settings/materialsScreen.js'
+import {
+  materialsTabTemplate,
+  renderMaterialsFeed,
+  initMaterialsScreen,
+  openMaterialPreview,
+} from './screens/Settings/materialsScreen.js'
 import { profileScreensTemplate, syncProfileView, initProfileScreens } from './screens/Settings/profileScreen.js'
 import { initPasswordToggles } from './utils/validation.js'
+import {
+  detailScreenTemplate,
+  initDetailScreen,
+  openTaskDetail,
+  openMaterialDetail,
+  renderDetail,
+} from './screens/detailScreen.js'
 
 const app = document.querySelector('#app')
 
@@ -60,15 +75,15 @@ app.innerHTML = `
       <!-- UNIFIED STUDENT & PROFESSOR APP SHELL -->
       <section class="screen" id="screen-dashboard" aria-label="Elevora Dashboard">
         <header class="px-5 pt-4 pb-3 flex items-center justify-between bg-elevora-surface shrink-0">
-          <button type="button" data-nav="profile" class="flex items-center gap-2.5 text-left">
+          <button type="button" data-nav="profile" class="flex min-w-0 flex-1 items-center gap-2.5 text-left">
             <div class="js-user-avatar w-10 h-10 rounded-full overflow-hidden border-2 border-white shadow-sm"></div>
-            <div>
-              <p id="header-user-name" class="font-display text-sm font-extrabold text-elevora-ink leading-tight">Iskolar</p>
+            <div class="min-w-0">
+              <p id="header-user-name" class="break-words font-display text-sm font-extrabold text-elevora-ink leading-tight">Iskolar</p>
               <p class="text-[11px] text-elevora-inkMuted">Elevora LMS</p>
             </div>
           </button>
 
-          <div class="flex items-center gap-2">
+          <div class="flex shrink-0 items-center gap-2">
             <button type="button" id="open-search-btn" aria-label="Search" class="w-9 h-9 rounded-xl bg-white border border-[#E5E0F0] text-elevora-ink flex items-center justify-center hover:border-elevora-purple transition">
               <svg class="w-[17px] h-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
             </button>
@@ -88,6 +103,7 @@ app.innerHTML = `
       </section>
 
       ${courseDetailScreenTemplate()}
+      ${detailScreenTemplate()}
       ${profileScreensTemplate()}
       ${modalsAndSearchTemplate()}
       ${modalSheetTemplate()}
@@ -104,6 +120,7 @@ const screens = {
   'profile-success': document.getElementById('screen-profile-success'),
   dashboard: document.getElementById('screen-dashboard'),
   'course-detail': document.getElementById('screen-course-detail'),
+  'item-detail': document.getElementById('screen-item-detail'),
   profile: document.getElementById('screen-profile'),
   'edit-profile': document.getElementById('screen-edit-profile'),
   search: document.getElementById('screen-search'),
@@ -112,7 +129,7 @@ const screens = {
 function goToScreen(target) {
   const normalized = target.replace(/^screen-/, '')
   let resolvedKey = normalized === 'app-shell' ? 'dashboard' : normalized
-  const privateScreens = new Set(['dashboard', 'course-detail', 'profile', 'edit-profile', 'search', 'profile-setup', 'profile-success'])
+  const privateScreens = new Set(['dashboard', 'course-detail', 'item-detail', 'profile', 'edit-profile', 'search', 'profile-setup', 'profile-success'])
   if (!userState.isAuthenticated && privateScreens.has(resolvedKey)) resolvedKey = 'login'
 
   Object.entries(screens).forEach(([key, el]) => {
@@ -144,8 +161,58 @@ function syncAllUI() {
   renderHomeSections()
   renderCourseDetail()
   renderMaterialsFeed()
+  if (screens['item-detail']) renderDetail()
   renderNotificationsList()
   syncProfileView()
+}
+
+async function openNotificationTarget({ kind, item }) {
+  const type = String(item.targetType || item.notification_type || item.type || '')
+  const taskId = item.exercise_id || item.task_id || (
+    type === 'task' ? item.targetId : null
+  )
+
+  if (taskId || type.includes('task') || type.includes('due') || type.includes('overdue')) {
+    const courseId = item.course_id || item.courseId
+    const course = taskId
+      ? coursesData.find((record) => (record.tasks || []).some((task) => task.id === taskId))
+      : coursesData.find((record) => record.id === courseId)
+    if (course) {
+      if (taskId) {
+        openTaskDetail(taskId, course.id, goToScreen, { courseId: course.id, tab: 'tasks' })
+      } else {
+        await openCourseDetail(course.id, goToScreen, 'tasks')
+      }
+    } else if (taskId || courseId) {
+      showToast('This item is no longer available.')
+    }
+    return
+  }
+
+  const courseId = item.course_id || (
+    type === 'course' || type.includes('student_joined') ? item.targetId : null
+  )
+  if (courseId || type === 'course' || type.includes('student_joined')) {
+    const course = coursesData.find((record) => record.id === courseId)
+    if (course) {
+      await openCourseDetail(course.id, goToScreen, 'people')
+    } else if (courseId) {
+      showToast('This item is no longer available.')
+    }
+    return
+  }
+
+  const materialId = item.material_id || (
+    type === 'material' ? item.targetId : null
+  )
+  if (materialId || type.includes('material') || (kind === 'activity' && (item.title || '').startsWith('Shared '))) {
+    if (materialId) {
+      openMaterialPreview(materialId, goToScreen)
+    } else {
+      goToScreen('dashboard')
+      switchTab('tab-materials')
+    }
+  }
 }
 
 let lmsRequestId = 0
@@ -217,10 +284,23 @@ function startLmsRealtime(userId) {
 
 async function loadLmsData(authUser) {
   const requestId = ++lmsRequestId
+  setLmsDataLoading(true)
+  syncAllUI()
 
   try {
     const lmsData = await fetchLmsData(authUser)
     if (requestId !== lmsRequestId) return
+
+    const openCourseId = getSelectedCourseId()
+    if (openCourseId && !lmsData.courses.some((course) => course.id === openCourseId)) {
+      const wasOpen = screens['course-detail']?.classList.contains('active')
+      clearSelectedCourse()
+      if (wasOpen) {
+        goToScreen('dashboard')
+        switchTab('tab-learning')
+        showToast('You were removed from this course.')
+      }
+    }
 
     userState.role = lmsData.role
     if (lmsData.fullName) userState.fullName = lmsData.fullName
@@ -239,6 +319,11 @@ async function loadLmsData(authUser) {
     clearLmsData()
     syncAllUI()
     showToast(error.message || 'Could not load courses and learning materials.')
+  } finally {
+    if (requestId === lmsRequestId) {
+      setLmsDataLoading(false)
+      syncAllUI()
+    }
   }
 }
 
@@ -290,10 +375,21 @@ initHomeEvents(
 )
 initCourseScreen(goToScreen, () => {
   if (currentAuthUser) return loadLmsData(currentAuthUser)
-})
-initMaterialsScreen()
+}, switchTab)
+initMaterialsScreen(goToScreen)
 initProfileScreens(goToScreen, syncAllUI)
-initModalsAndSearch(syncAllUI)
+initModalsAndSearch(async () => {
+  if (currentAuthUser) await loadLmsData(currentAuthUser)
+}, openNotificationTarget, ({ type, id, courseId }) => {
+  if (type === 'task') openTaskDetail(id, courseId, goToScreen, { courseId, tab: 'tasks', screen: 'search' })
+  if (type === 'material') openMaterialPreview(id, goToScreen)
+  if (type === 'course') openCourseDetail(courseId, goToScreen)
+})
+initDetailScreen({
+  goToScreen,
+  switchToTab: switchTab,
+  refreshLmsData: () => currentAuthUser ? loadLmsData(currentAuthUser) : Promise.resolve(),
+})
 initModalSheet(syncAllUI)
 syncAllUI()
 

@@ -49,6 +49,24 @@ export const materialsData = []
 export const activitiesData = persisted.activities
 export const coursesData = []
 export const lmsNotificationsData = []
+export let lmsDataLoading = false
+let hasLoadedLmsData = false
+
+export function setLmsDataLoading(loading) {
+  lmsDataLoading = Boolean(loading) && !hasLoadedLmsData
+  if (!loading) hasLoadedLmsData = true
+}
+
+export function addActivity(title, target = null) {
+  activitiesData.unshift({
+    title,
+    time: 'Just now',
+    targetType: target?.type || null,
+    targetId: target?.id || null,
+  })
+  activitiesData.splice(5)
+  saveState()
+}
 
 export function replaceNotificationsData(notifications) {
   lmsNotificationsData.splice(0, lmsNotificationsData.length, ...notifications)
@@ -62,6 +80,8 @@ export function replaceLmsData(courses, materials, notifications = []) {
 
 export function clearLmsData() {
   replaceLmsData([], [])
+  lmsDataLoading = false
+  hasLoadedLmsData = false
 }
 
 export function saveState() {

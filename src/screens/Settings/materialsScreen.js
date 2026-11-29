@@ -1,9 +1,12 @@
-import { materialsData, userState } from '../../utils/store.js'
-import { showToast, openModal, escapeHtml } from '../../components/uiHelpers.js'
+import { materialsData, userState, lmsDataLoading } from '../../utils/store.js'
+import { showToast, openModal, escapeHtml, linkifyText } from '../../components/uiHelpers.js'
+import { getLearningMaterialUrl } from '../../services/lms.js'
+import { openMaterialDetail } from '../detailScreen.js'
 
 let currentFilter = 'all'
 let currentTypeFilter = 'ALL'
 let currentSearch = ''
+let goToScreenCallback = null
 
 export function materialsTabTemplate() {
   return `
@@ -65,11 +68,17 @@ export function renderMaterialsFeed() {
     return true
   })
 
+  if (lmsDataLoading) {
+    listEl.innerHTML = '<div class="h-28 animate-pulse rounded-2xl bg-white"></div><div class="h-28 animate-pulse rounded-2xl bg-white"></div>'
+    return
+  }
+
   if (filtered.length === 0) {
     listEl.innerHTML = `
       <div class="bg-white rounded-2xl p-6 border border-dashed border-[#DCD5EE] text-center">
-        <p class="font-display text-sm font-bold text-elevora-ink">No materials yet</p>
-        <p class="text-xs text-elevora-inkMuted mt-1">Tap <strong>Upload</strong> to share PDFs, slides, documents, or images with the Elevora community.</p>
+        <p class="font-display text-sm font-bold text-elevora-ink">${currentSearch || currentFilter !== 'all' || currentTypeFilter !== 'ALL' ? 'No matching materials' : 'No materials yet'}</p>
+        <p class="text-xs text-elevora-inkMuted mt-1">${currentSearch || currentFilter !== 'all' || currentTypeFilter !== 'ALL' ? 'Try another search or filter.' : 'Share PDFs, slides, documents, or images with the Elevora community.'}</p>
+        ${currentSearch || currentFilter !== 'all' || currentTypeFilter !== 'ALL' ? '' : '<button type="button" data-empty-upload class="mt-3 rounded-xl bg-elevora-purple px-4 py-2 text-xs font-bold text-white">Upload your first material</button>'}
       </div>
     `
     return
@@ -86,7 +95,7 @@ export function renderMaterialsFeed() {
           <div class="min-w-0 flex-1">
             <!-- Clean Title Only (No Raw File Extension) -->
             <h3 class="font-display text-sm font-bold text-elevora-ink leading-snug">${escapeHtml(m.title)}</h3>
-            ${m.description ? `<p class="text-xs text-elevora-inkMuted mt-0.5 line-clamp-2">${escapeHtml(m.description)}</p>` : ''}
+            ${m.description ? `<p class="mt-0.5 text-xs text-elevora-inkMuted">${linkifyText(m.description)}</p>` : ''}
             <div class="flex items-center gap-2 mt-2 text-[11px] text-elevora-inkMuted">
               <span class="font-semibold text-elevora-ink">${escapeHtml(m.uploaderName)}</span>
               <span class="px-1.5 py-0.5 rounded bg-elevora-purpleSoft text-elevora-purple font-bold text-[10px]">${escapeHtml(m.uploaderRole)}</span>
@@ -111,25 +120,61 @@ export function renderMaterialsFeed() {
 
   listEl.querySelectorAll('[data-preview-id]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const mat = materialsData.find((x) => x.id === btn.dataset.previewId)
-      if (!mat) return
-      document.getElementById('preview-title').textContent = mat.title
-      document.getElementById('preview-meta').textContent = `${mat.fileType} • ${mat.size} • Uploaded by ${mat.uploaderName} (${mat.uploaderRole})`
-      document.getElementById('preview-desc').textContent = mat.description || 'Shared with the Elevora learning community.'
-      openModal('preview-modal')
+      openMaterialPreview(btn.dataset.previewId)
     })
   })
 
   listEl.querySelectorAll('[data-download-id]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      showToast('File downloads will be available after Supabase Storage is configured.')
+    btn.addEventListener('click', async () => {
+      const material = materialsData.find((item) => item.id === btn.dataset.downloadId)
+      if (!material?.storagePath) {
+        showToast('This material has no downloadable file.')
+        return
+      }
+
+      const openedWindow = window.open('about:blank', '_blank')
+      if (!openedWindow) {
+        showToast('Allow pop-ups to open learning materials.')
+        return
+      }
+      openedWindow.opener = null
+      btn.disabled = true
+      try {
+        const signedUrl = await getLearningMaterialUrl(material.storagePath)
+        openedWindow.location.replace(signedUrl)
+      } catch (error) {
+        openedWindow.close()
+        showToast(error.message || 'Could not open this material.')
+      } finally {
+        btn.disabled = false
+      }
     })
   })
 }
 
-export function initMaterialsScreen() {
+export function openMaterialPreview(materialId, goToScreen) {
+  const material = materialsData.find((item) => item.id === materialId)
+  if (!material) {
+    showToast('This item is no longer available.')
+    return false
+  }
+  const navigation = goToScreen || goToScreenCallback
+  if (!navigation) {
+    showToast('Could not open the material details.')
+    return false
+  }
+  openMaterialDetail(materialId, null, navigation, { tab: 'tab-materials' })
+  return true
+}
+
+export function initMaterialsScreen(goToScreen) {
+  goToScreenCallback = goToScreen
   document.getElementById('materials-upload-btn')?.addEventListener('click', () => {
-    showToast('File uploads will be available after Supabase Storage is configured.')
+    openModal('upload-modal')
+  })
+
+  document.getElementById('materials-feed-list')?.addEventListener('click', (event) => {
+    if (event.target.closest('[data-empty-upload]')) openModal('upload-modal')
   })
 
   document.getElementById('materials-search-input')?.addEventListener('input', (e) => {

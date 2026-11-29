@@ -14,6 +14,28 @@ export function escapeHtml(value) {
   })[character])
 }
 
+export function linkifyText(value) {
+  const text = String(value ?? '')
+  const urlPattern = /https?:\/\/[^\s<>"']+/gi
+  let html = ''
+  let lastIndex = 0
+
+  for (const match of text.matchAll(urlPattern)) {
+    const rawUrl = match[0]
+    const trailingPunctuation = rawUrl.match(/[.,!?;:)\]}]+$/)?.[0] || ''
+    const url = rawUrl.slice(0, rawUrl.length - trailingPunctuation.length)
+    if (!url) continue
+
+    html += escapeHtml(text.slice(lastIndex, match.index))
+    html += `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" class="text-elevora-purple underline break-all">${escapeHtml(url)}</a>`
+    html += escapeHtml(trailingPunctuation)
+    lastIndex = match.index + rawUrl.length
+  }
+
+  html += escapeHtml(text.slice(lastIndex))
+  return `<span class="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">${html}</span>`
+}
+
 export function openModal(modalId) {
   const modal = document.getElementById(modalId)
   if (!modal) return

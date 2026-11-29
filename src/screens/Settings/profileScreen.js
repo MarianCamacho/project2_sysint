@@ -17,7 +17,7 @@ export function profileScreensTemplate() {
 
       <div class="bg-white rounded-3xl p-5 border border-[#E5E0F0] shadow-card flex flex-col items-center text-center mb-4">
         <div class="js-user-avatar w-20 h-20 rounded-full overflow-hidden border-[3px] border-elevora-purpleLight mb-3"></div>
-        <h3 id="prof-display-name" class="font-display text-lg font-extrabold text-elevora-ink"></h3>
+        <h3 id="prof-display-name" class="break-words font-display text-lg font-extrabold text-elevora-ink"></h3>
         <span id="prof-display-role" class="mt-1 px-3 py-0.5 rounded-full bg-elevora-purpleLight text-elevora-purple font-display font-bold text-xs"></span>
       </div>
 
@@ -46,7 +46,7 @@ export function profileScreensTemplate() {
     </section>
 
     <!-- EDIT PROFILE VIEW -->
-    <section id="screen-edit-profile" aria-label="Edit Profile" class="screen-view flex flex-col bg-elevora-surface overflow-y-auto no-scrollbar px-6 pt-4 pb-8">
+    <section id="screen-edit-profile" aria-label="Edit Profile" class="screen-view flex flex-col bg-elevora-surface overflow-hidden px-6 pt-4 pb-0">
       <div class="flex items-center justify-between mb-5">
         <button type="button" data-go="screen-profile" class="w-9 h-9 rounded-xl bg-white border border-[#E5E0F0] flex items-center justify-center text-elevora-ink">
           <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m15 18-6-6 6-6"/></svg>
@@ -55,7 +55,7 @@ export function profileScreensTemplate() {
         <div class="w-9"></div>
       </div>
 
-      <form id="edit-profile-form" class="flex flex-col gap-3.5" novalidate>
+      <form id="edit-profile-form" class="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto no-scrollbar pb-4" novalidate>
         <div class="flex flex-col items-center mb-2">
           <div class="relative">
             <div id="edit-avatar-preview" class="w-20 h-20 rounded-full overflow-hidden border-[3px] border-white shadow-card"></div>
@@ -66,18 +66,14 @@ export function profileScreensTemplate() {
           </div>
           <div class="flex items-center gap-2 mt-2.5">
             ${PRESET_AVATARS.map(
-              (p) => `<button type="button" data-edit-preset="${p.id}" style="background:${p.bg}" class="w-7 h-7 rounded-full border-2 border-white"></button>`
+              (p) => `<button type="button" data-edit-preset="${p.id}" title="${p.label}" aria-label="Choose ${p.label} avatar" style="background:${p.bg}" class="w-7 h-7 rounded-full border-2 border-white"></button>`
             ).join('')}
           </div>
         </div>
 
-        <!-- Account Role Switcher (In Case of Mistake During Setup) -->
-        <div>
+        <div class="shrink-0">
           <label class="block text-xs font-semibold text-elevora-ink mb-1.5">Account Role</label>
-          <div class="grid grid-cols-2 gap-2.5">
-            <button type="button" data-edit-role="Student" class="edit-role-btn min-h-[42px] rounded-xl border-[1.5px] font-display font-bold text-xs transition">Student</button>
-            <button type="button" data-edit-role="Professor" class="edit-role-btn min-h-[42px] rounded-xl border-[1.5px] font-display font-bold text-xs transition">Professor</button>
-          </div>
+          <p id="edit-profile-role" class="w-full min-h-[42px] px-4 flex items-center rounded-xl bg-[#F3F0FA] text-sm font-bold text-elevora-ink"></p>
         </div>
 
         <div>
@@ -87,7 +83,8 @@ export function profileScreensTemplate() {
 
         <div>
           <label for="edit-contact" class="block text-xs font-semibold text-elevora-ink mb-1">Contact Number</label>
-          <input id="edit-contact" type="tel" class="w-full min-h-[46px] px-4 rounded-2xl bg-white border-[1.5px] border-[#E5E0F0] text-sm text-elevora-ink focus:outline-none focus:border-elevora-purple" />
+          <input id="edit-contact" type="tel" inputmode="tel" required aria-describedby="edit-contact-error" placeholder="09XXXXXXXXX or +639XXXXXXXXX" class="w-full min-h-[46px] px-4 rounded-2xl bg-white border-[1.5px] border-[#E5E0F0] text-sm text-elevora-ink focus:outline-none focus:border-elevora-purple" />
+          <p id="edit-contact-error" class="hidden mt-1 text-[11px] text-red-600" role="alert"></p>
         </div>
 
         <div>
@@ -106,10 +103,12 @@ export function profileScreensTemplate() {
           </select>
         </div>
 
-        <button type="submit" class="mt-2 w-full min-h-[50px] rounded-2xl bg-elevora-purple hover:bg-elevora-purpleDark text-white font-display font-bold text-sm shadow-btn transition">
-          Save Changes
-        </button>
-        <button type="button" data-go="screen-profile" class="w-full py-2 text-xs font-semibold text-elevora-inkMuted">Cancel</button>
+        <div class="sticky bottom-0 -mx-6 mt-auto flex shrink-0 gap-3 border-t border-[#E5E0F0] bg-elevora-surface/95 px-6 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur">
+          <button type="button" data-go="screen-profile" class="min-h-[48px] flex-1 rounded-xl border border-[#E5E0F0] bg-white text-xs font-bold text-elevora-inkMuted">Cancel</button>
+          <button type="submit" class="min-h-[48px] flex-1 rounded-xl bg-elevora-purple hover:bg-elevora-purpleDark text-white font-display font-bold text-sm shadow-btn transition">
+            Save Changes
+          </button>
+        </div>
       </form>
     </section>
   `
@@ -126,21 +125,24 @@ export function syncProfileView() {
 }
 
 export function initProfileScreens(goToScreen, onProfileUpdated) {
-  let pendingRole = userState.role
   let pendingAvatar = { type: userState.avatarType, id: userState.avatarId, customUrl: userState.customAvatarUrl }
 
-  function updateEditRoleUI(role) {
-    pendingRole = role
-    document.querySelectorAll('[data-edit-role]').forEach((btn) => {
-      const active = btn.dataset.editRole === role
-      btn.classList.toggle('border-elevora-purple', active)
-      btn.classList.toggle('bg-elevora-purpleLight', active)
-      btn.classList.toggle('text-elevora-purple', active)
-      btn.classList.toggle('border-[#E5E0F0]', !active)
-      btn.classList.toggle('bg-white', !active)
-      btn.classList.toggle('text-elevora-inkMuted', !active)
-    })
-    document.getElementById('edit-year-group').classList.toggle('hidden', role === 'Professor')
+  function validateProfileForm() {
+    const form = document.getElementById('edit-profile-form')
+    if (!form) return false
+    const contact = document.getElementById('edit-contact').value.trim()
+    const validContact = /^(09\d{9}|\+639\d{9})$/.test(contact)
+    const contactError = document.getElementById('edit-contact-error')
+    contactError.textContent = contact
+      ? 'Enter 09 followed by 9 digits, or +639 followed by 9 digits.'
+      : 'Contact number is required.'
+    contactError.classList.toggle('hidden', validContact)
+
+    const valid = validContact
+      && Boolean(document.getElementById('edit-name').value.trim())
+      && Boolean(document.getElementById('edit-program').value.trim())
+    form.querySelector('button[type="submit"]').disabled = !valid
+    return valid
   }
 
   document.getElementById('open-edit-profile-btn')?.addEventListener('click', () => {
@@ -150,19 +152,13 @@ export function initProfileScreens(goToScreen, onProfileUpdated) {
     document.getElementById('edit-contact').value = userState.contactNumber
     document.getElementById('edit-program').value = userState.program
     document.getElementById('edit-year').value = userState.yearLevel
-    updateEditRoleUI(userState.role)
+    document.getElementById('edit-profile-role').textContent = userState.role
+    document.getElementById('edit-year-group').classList.toggle('hidden', userState.role === 'Professor')
+    validateProfileForm()
     goToScreen('screen-edit-profile')
   })
 
-  document.querySelectorAll('[data-edit-role]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      if (btn.dataset.editRole !== 'Student') {
-        showToast('Account roles can only be changed by the project owner.')
-        return
-      }
-      updateEditRoleUI('Student')
-    })
-  })
+  document.getElementById('edit-profile-form')?.addEventListener('input', validateProfileForm)
 
   document.querySelectorAll('[data-edit-preset]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -188,11 +184,14 @@ export function initProfileScreens(goToScreen, onProfileUpdated) {
     const fullName = document.getElementById('edit-name').value.trim()
     const contactNumber = document.getElementById('edit-contact').value.trim()
     const program = document.getElementById('edit-program').value.trim()
-    const yearLevel = pendingRole === 'Student'
+    if (!validateProfileForm()) return
+    const yearLevel = userState.role === 'Student'
       ? document.getElementById('edit-year').value
       : null
 
+    const originalLabel = submitButton.textContent
     submitButton.disabled = true
+    submitButton.textContent = 'Saving...'
     try {
       const { data: { user }, error: userError } = await supabase.auth.getUser()
       if (userError) throw userError
@@ -213,6 +212,7 @@ export function initProfileScreens(goToScreen, onProfileUpdated) {
       if (error) throw error
     } catch (error) {
       showToast(error.message || 'Could not save your profile.')
+      submitButton.textContent = originalLabel
       submitButton.disabled = false
       return
     }
@@ -223,13 +223,14 @@ export function initProfileScreens(goToScreen, onProfileUpdated) {
     userState.fullName = fullName
     userState.contactNumber = contactNumber
     userState.program = program
-    if (pendingRole === 'Student') {
+    if (userState.role === 'Student') {
       userState.yearLevel = yearLevel
     }
     saveState()
     onProfileUpdated()
     goToScreen('screen-profile')
     showToast('Profile changes saved!')
+    submitButton.textContent = originalLabel
     submitButton.disabled = false
   })
 }

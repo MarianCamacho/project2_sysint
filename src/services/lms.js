@@ -88,12 +88,114 @@ export async function joinCourse(code) {
 }
 
 export async function fetchCourseMembers(courseId) {
-  const { data, error } = await supabase.rpc('get_course_members', {
+  const { data, error } = await supabase.rpc('get_course_members_with_ids', {
     requested_course_id: courseId,
   })
 
   if (error) throw error
   return data || []
+}
+
+export async function leaveCourse(courseId) {
+  const user = await getCurrentUser()
+  const { data, error } = await supabase
+    .from('enrollments')
+    .delete()
+    .eq('course_id', courseId)
+    .eq('student_id', user.id)
+    .select('id')
+    .maybeSingle()
+
+  if (error) throw error
+  if (!data) throw new Error('You are no longer enrolled in this course.')
+}
+
+export async function removeCourseStudent(courseId, studentId) {
+  if (!studentId) throw new Error('This student could not be identified. Refresh the course and try again.')
+  const { data, error } = await supabase
+    .from('enrollments')
+    .delete()
+    .eq('course_id', courseId)
+    .eq('student_id', studentId)
+    .select('id')
+    .maybeSingle()
+
+  if (error) throw error
+  if (!data) throw new Error('This student is no longer enrolled in the course.')
+}
+
+function validateCommentTarget(targetType, targetId) {
+  if (!['task', 'material'].includes(targetType)) {
+    throw new Error('Choose a valid comment target.')
+  }
+  if (!targetId) throw new Error('The comment target is no longer available.')
+}
+
+const commentSelection = `
+  id,
+  course_id,
+  target_type,
+  target_id,
+  author_id,
+  body,
+  created_at,
+  author:profiles!comments_author_id_fkey(id, full_name, role)
+`
+
+export async function listComments(targetType, targetId, courseId) {
+  validateCommentTarget(targetType, targetId)
+  let query = supabase
+    .from('comments')
+    .select(commentSelection)
+    .eq('target_type', targetType)
+    .eq('target_id', targetId)
+    .order('created_at', { ascending: true })
+
+  if (courseId !== undefined) {
+    query = courseId === null
+      ? query.is('course_id', null)
+      : query.eq('course_id', courseId)
+  }
+
+  const { data, error } = await query
+  if (error) throw error
+  return data || []
+}
+
+export async function addComment({ courseId = null, targetType, targetId, body }) {
+  validateCommentTarget(targetType, targetId)
+  const normalizedBody = String(body ?? '').trim()
+  if (!normalizedBody || normalizedBody.length > 2000) {
+    throw new Error('Comment must contain 1 to 2000 characters.')
+  }
+
+  const user = await getCurrentUser()
+  const { data, error } = await supabase
+    .from('comments')
+    .insert({
+      course_id: courseId,
+      target_type: targetType,
+      target_id: targetId,
+      author_id: user.id,
+      body: normalizedBody,
+    })
+    .select(commentSelection)
+    .single()
+
+  if (error) throw error
+  return data
+}
+
+export async function deleteComment(commentId) {
+  const { data, error } = await supabase
+    .from('comments')
+    .delete()
+    .eq('id', commentId)
+    .select('id')
+    .maybeSingle()
+
+  if (error) throw error
+  if (!data) throw new Error('Comment not found or you do not have permission to delete it.')
 }
 
 function validateCourseFile(file) {
@@ -156,6 +258,53 @@ export async function uploadCourseDocument({ courseId, file, title, description 
     }
     throw metadataError
   }
+}
+
+export async function uploadLearningMaterial({ file, title, description = '' }) {
+  if (!title.trim() || title.trim().length > 200) {
+    throw new Error('Material title must contain 1 to 200 characters.')
+  }
+  const { extension, contentType } = validateCourseFile(file)
+  const user = await getCurrentUser()
+  const storagePath = `${user.id}/${crypto.randomUUID()}.${extension}`
+  const { error: uploadError } = await supabase.storage
+    .from('shared-materials')
+    .upload(storagePath, file, { contentType, upsert: false })
+
+  if (uploadError) throw uploadError
+
+  const { data, error: metadataError } = await supabase
+    .from('learning_materials')
+    .insert({
+      title: title.trim(),
+      description: description.trim() || null,
+      storage_path: storagePath,
+    })
+    .select('id')
+    .single()
+
+  if (metadataError) {
+    try {
+      await removeStoredFile('shared-materials', storagePath)
+    } catch (cleanupError) {
+      throw new Error(
+        `${metadataError.message} The uploaded file could not be removed: ${cleanupError.message}`
+      )
+    }
+    throw metadataError
+  }
+
+  return data
+}
+
+export async function getLearningMaterialUrl(storagePath) {
+  const { data, error } = await supabase.storage
+    .from('shared-materials')
+    .createSignedUrl(storagePath, 300)
+
+  if (error) throw error
+  if (!data?.signedUrl) throw new Error('Could not create a secure learning-material link.')
+  return data.signedUrl
 }
 
 export async function updateCourseDocument({
@@ -241,12 +390,31 @@ export async function deleteCourseDocument(documentId, storagePath) {
   }
 }
 
+export async function deleteLearningMaterial(materialId, storagePath) {
+  const { data, error } = await supabase
+    .from('learning_materials')
+    .delete()
+    .eq('id', materialId)
+    .select('id')
+    .maybeSingle()
+
+  if (error) throw error
+  if (!data) throw new Error('Material not found or you do not have permission to delete it.')
+
+  if (storagePath) {
+    await removeStoredFile('shared-materials', storagePath)
+  }
+}
+
 export async function createCourseTask({ courseId, title, description = '', dueAt }) {
   if (!title.trim() || title.trim().length > 200) {
     throw new Error('Task title must contain 1 to 200 characters.')
   }
   const parsedDueAt = new Date(dueAt)
   if (Number.isNaN(parsedDueAt.getTime())) throw new Error('Choose a valid task deadline.')
+  if (parsedDueAt.getTime() <= Date.now()) {
+    throw new Error('Choose a deadline in the future.')
+  }
 
   const { data, error } = await supabase
     .from('exercises')
@@ -270,6 +438,9 @@ export async function updateCourseTask({ taskId, title, description = '', dueAt 
   }
   const parsedDueAt = new Date(dueAt)
   if (Number.isNaN(parsedDueAt.getTime())) throw new Error('Choose a valid task deadline.')
+  if (parsedDueAt.getTime() <= Date.now()) {
+    throw new Error('Choose a deadline in the future.')
+  }
 
   const { data, error } = await supabase
     .from('exercises')
@@ -284,6 +455,54 @@ export async function updateCourseTask({ taskId, title, description = '', dueAt 
 
   if (error) throw error
   if (!data) throw new Error('Task not found or you do not have permission to edit it.')
+}
+
+export async function setCourseTaskPublished(taskId, isPublished) {
+  const { data, error } = await supabase
+    .from('exercises')
+    .update({ is_published: isPublished })
+    .eq('id', taskId)
+    .select('id')
+    .maybeSingle()
+
+  if (error) throw error
+  if (!data) throw new Error('Task not found or you do not have permission to change it.')
+}
+
+export async function deleteCourseTask(taskId) {
+  const { data, error } = await supabase
+    .from('exercises')
+    .delete()
+    .eq('id', taskId)
+    .select('id')
+    .maybeSingle()
+
+  if (error) throw error
+  if (!data) throw new Error('Task not found or you do not have permission to delete it.')
+}
+
+export async function unsubmitCourseTask(taskId) {
+  const user = await getCurrentUser()
+  const { data: submission, error: findError } = await supabase
+    .from('submissions')
+    .select('id, storage_path')
+    .eq('exercise_id', taskId)
+    .eq('student_id', user.id)
+    .maybeSingle()
+
+  if (findError) throw findError
+  if (!submission) throw new Error('You have no submitted work for this task.')
+
+  const { error: deleteError } = await supabase
+    .from('submissions')
+    .delete()
+    .eq('id', submission.id)
+    .eq('student_id', user.id)
+
+  if (deleteError) throw deleteError
+  if (submission.storage_path) {
+    await removeStoredFile('course-submissions', submission.storage_path)
+  }
 }
 
 export async function submitCourseTask({
@@ -384,6 +603,17 @@ export async function markTaskNotificationRead(notificationId) {
   if (!data) throw new Error('Notification not found or not available to your account.')
 }
 
+export async function markAllTaskNotificationsRead() {
+  const { data, error } = await supabase
+    .from('lms_notifications')
+    .update({ is_read: true })
+    .eq('is_read', false)
+    .select('id')
+
+  if (error) throw error
+  return data || []
+}
+
 export async function getCourseDocumentUrl(storagePath) {
   const { data, error } = await supabase.storage
     .from('course-documents')
@@ -469,7 +699,7 @@ export async function fetchLmsData(authUser) {
 
   const { data: exerciseRecords, error: exercisesError } = await supabase
     .from('exercises')
-    .select('id, course_id, title, description, due_at, created_at')
+    .select('id, course_id, title, description, due_at, is_published, created_at')
     .order('due_at', { ascending: true })
 
   if (exercisesError) throw exercisesError
@@ -503,6 +733,7 @@ export async function fetchLmsData(authUser) {
     title: task.title,
     description: task.description || '',
     dueAt: task.due_at,
+    isPublished: task.is_published,
     createdAt: task.created_at,
     submissions: submissionRecords
       .filter((submission) => submission.exercise_id === task.id)
@@ -542,7 +773,7 @@ export async function fetchLmsData(authUser) {
       title: material.title,
       description: material.description || '',
       fileType: fileTypeFromPath(material.storage_path),
-      size: material.storage_path ? 'File storage pending' : 'File not attached',
+      size: material.storage_path ? 'Shared file' : 'File not attached',
       storagePath: material.storage_path,
       uploadedBy: material.uploaded_by,
       createdAt: material.created_at,

@@ -1,11 +1,17 @@
-import { userState, coursesData, activitiesData, renderAvatarHtml, setUserFromAuth } from '../utils/store.js'
-import { showToast, openModal, escapeHtml } from '../components/uiHelpers.js'
+import {
+  userState,
+  coursesData,
+  activitiesData,
+  lmsDataLoading,
+  renderAvatarHtml,
+  setUserFromAuth,
+} from '../utils/store.js'
+import { showToast, openModal, escapeHtml, linkifyText } from '../components/uiHelpers.js'
 import { signOutUser, getAuthErrorMessage } from '../services/auth.js'
 import {
   createCourse,
   getCourseDocumentUrl,
   joinCourse,
-  uploadCourseDocument,
 } from '../services/lms.js'
 
 export function homeTabsTemplate() {
@@ -15,7 +21,7 @@ export function homeTabsTemplate() {
       <!-- Greeting Banner (No Role Eyebrow) -->
       <div class="rounded-3xl bg-gradient-to-br from-elevora-purple to-elevora-purpleDark text-white p-5 shadow-btn mb-4 relative overflow-hidden">
         <div class="relative z-10">
-          <h1 id="dashboard-greeting" class="font-display text-xl font-extrabold leading-snug">Hello, Iskolar!</h1>
+          <h1 id="dashboard-greeting" class="break-words font-display text-xl font-extrabold leading-snug">Hello, Iskolar!</h1>
           <p class="text-xs text-white/85 mt-1">Ready to explore, share, and elevate your learning today?</p>
         </div>
         <img src="/owl-mascot.svg" alt="" aria-hidden="true" class="w-24 h-24 opacity-15 absolute -right-2 -bottom-3 pointer-events-none" />
@@ -48,17 +54,24 @@ export function homeTabsTemplate() {
 
     <!-- TAB 2: MY LEARNING -->
     <div id="tab-learning" class="tab-panel">
-      <h2 class="font-display text-lg font-extrabold text-elevora-ink mb-1">My Learning</h2>
+    <div class="mb-1 flex items-center justify-between gap-2">
+      <h2 class="font-display text-lg font-extrabold text-elevora-ink">My Learning</h2>
+      <button type="button" id="create-course-toggle" aria-label="Create a course" title="Create a course" class="hidden h-9 w-9 shrink-0 rounded-xl bg-elevora-purple text-lg font-bold text-white" aria-expanded="false">+</button>
+    </div>
       <p class="text-xs text-elevora-inkMuted mb-4">Your active courses and enrolled classes.</p>
 
-      <div id="instructor-course-tools" class="hidden bg-white rounded-2xl p-4 border border-[#E5E0F0] shadow-card mb-4">
-        <h3 class="font-display text-sm font-bold text-elevora-ink mb-3">Create a Course</h3>
-        <form id="create-course-form" class="flex flex-col gap-2.5">
-          <input name="title" type="text" maxlength="200" required placeholder="Course title" aria-label="Course title" class="w-full min-h-[42px] px-3.5 rounded-xl bg-elevora-surface border border-[#E5E0F0] text-xs focus:outline-none focus:border-elevora-purple" />
+    <div id="instructor-course-tools" class="hidden bg-white rounded-2xl p-4 border border-[#E5E0F0] shadow-card mb-4">
+      <form id="create-course-form" class="hidden flex-col gap-2.5">
+        <label for="create-course-title" class="text-xs font-semibold text-elevora-ink">Course title</label>
+        <input id="create-course-title" name="title" type="text" maxlength="200" required placeholder="Course title" aria-describedby="create-course-title-error" class="w-full min-h-[42px] px-3.5 rounded-xl bg-elevora-surface border border-[#E5E0F0] text-xs focus:outline-none focus:border-elevora-purple" />
+        <p id="create-course-title-error" class="hidden text-[11px] text-red-600" role="alert"></p>
           <textarea name="description" rows="2" placeholder="Description (optional)" aria-label="Course description" class="w-full p-3.5 rounded-xl bg-elevora-surface border border-[#E5E0F0] text-xs focus:outline-none focus:border-elevora-purple"></textarea>
-          <button type="submit" class="w-full min-h-[44px] rounded-xl bg-elevora-purple text-white font-display font-bold text-xs">Create Course</button>
+        <div class="flex gap-2">
+          <button type="button" id="create-course-cancel" class="min-h-[44px] flex-1 rounded-xl border border-[#E5E0F0] text-xs font-bold text-elevora-inkMuted">Cancel</button>
+          <button type="submit" disabled class="min-h-[44px] flex-1 rounded-xl bg-elevora-purple text-white font-display font-bold text-xs disabled:opacity-50">Create Course</button>
+        </div>
         </form>
-        <p class="text-[11px] text-elevora-inkMuted mt-2">A join code will be created for your students.</p>
+      <p id="create-course-hint" class="text-[11px] text-elevora-inkMuted">Create a course to share materials with your students.</p>
       </div>
 
       <div id="student-course-tools" class="hidden bg-white rounded-2xl p-4 border border-[#E5E0F0] shadow-card mb-4">
@@ -98,6 +111,8 @@ export function homeTabsTemplate() {
 export function renderHomeSections() {
   const instructorTools = document.getElementById('instructor-course-tools')
   if (instructorTools) instructorTools.classList.toggle('hidden', userState.role !== 'Professor')
+  const createCourseToggle = document.getElementById('create-course-toggle')
+  if (createCourseToggle) createCourseToggle.classList.toggle('hidden', userState.role !== 'Professor')
   const studentTools = document.getElementById('student-course-tools')
   if (studentTools) studentTools.classList.toggle('hidden', userState.role !== 'Student')
 
@@ -106,7 +121,9 @@ export function renderHomeSections() {
     const emptyCoursesDescription = userState.role === 'Professor'
       ? 'Create a course to share materials with your students.'
       : 'Join a course with the code provided by your professor.'
-    homeCourses.innerHTML = coursesData.length === 0
+    homeCourses.innerHTML = lmsDataLoading
+      ? '<div class="h-24 min-w-[205px] animate-pulse rounded-2xl bg-white"></div><div class="h-24 min-w-[205px] animate-pulse rounded-2xl bg-white"></div>'
+      : coursesData.length === 0
       ? `
         <div class="w-full bg-white rounded-2xl p-4 border border-dashed border-[#DCD5EE] text-center">
           <p class="font-display text-xs font-bold text-elevora-ink">No courses yet</p>
@@ -133,11 +150,14 @@ export function renderHomeSections() {
     const emptyCoursesDescription = userState.role === 'Professor'
       ? 'Create a course above to share materials with your students.'
       : 'Enter a course code above to join your first course.'
-    allCourses.innerHTML = coursesData.length === 0
+    allCourses.innerHTML = lmsDataLoading
+      ? '<div class="h-28 animate-pulse rounded-2xl bg-white"></div><div class="h-28 animate-pulse rounded-2xl bg-white"></div>'
+      : coursesData.length === 0
       ? `
         <div class="bg-white rounded-2xl p-5 border border-dashed border-[#DCD5EE] text-center">
           <p class="font-display text-sm font-bold text-elevora-ink">No courses yet</p>
           <p class="text-xs text-elevora-inkMuted mt-1">${emptyCoursesDescription}</p>
+          <button type="button" data-empty-course-action class="mt-3 rounded-xl bg-elevora-purple px-4 py-2 text-xs font-bold text-white">${userState.role === 'Professor' ? 'Create your first course' : 'Join a course'}</button>
         </div>
       `
       : coursesData
@@ -147,10 +167,10 @@ export function renderHomeSections() {
           return `
         <div class="bg-white rounded-2xl p-4 border border-[#E5E0F0] shadow-card">
           <div class="flex items-start justify-between gap-2">
-            <div>
+            <div class="min-w-0">
               <button type="button" data-open-course="${escapeHtml(c.id)}" class="font-display text-sm font-bold text-elevora-ink text-left hover:text-elevora-purple">${escapeHtml(c.title)}</button>
               <p class="text-xs text-elevora-inkMuted mt-0.5">${escapeHtml(c.uploader)}</p>
-              ${c.description ? `<p class="text-xs text-elevora-inkMuted mt-2">${escapeHtml(c.description)}</p>` : ''}
+              ${c.description ? `<p class="mt-2 text-xs text-elevora-inkMuted">${linkifyText(c.description)}</p>` : ''}
             </div>
             ${c.joinCode ? `<button type="button" data-copy-course-code="${escapeHtml(c.joinCode)}" class="shrink-0 rounded-lg bg-elevora-purpleSoft px-2.5 py-1.5 text-[10px] font-bold text-elevora-purple">Code: ${escapeHtml(c.joinCode)}</button>` : ''}
           </div>
@@ -168,15 +188,6 @@ export function renderHomeSections() {
                 </div>
               `).join('')}</div>`}
           </div>
-          ${userState.role === 'Professor' ? `
-            <form data-course-upload="${escapeHtml(c.id)}" class="mt-4 border-t border-[#F2EFF9] pt-3 flex flex-col gap-2">
-              <label class="text-xs font-bold text-elevora-ink">Upload a document</label>
-              <input name="file" type="file" accept=".pdf,.ppt,.pptx,.doc,.docx,.jpg,.jpeg,.png" required class="w-full text-[11px] text-elevora-ink file:mr-2 file:rounded-lg file:border-0 file:bg-elevora-purpleLight file:px-3 file:py-2 file:font-bold file:text-elevora-purple" />
-              <input name="title" type="text" maxlength="200" required placeholder="Document title" aria-label="Document title" class="w-full min-h-[40px] px-3 rounded-xl bg-elevora-surface border border-[#E5E0F0] text-xs focus:outline-none focus:border-elevora-purple" />
-              <textarea name="description" rows="2" placeholder="Description (optional)" aria-label="Document description" class="w-full p-3 rounded-xl bg-elevora-surface border border-[#E5E0F0] text-xs focus:outline-none focus:border-elevora-purple"></textarea>
-              <button type="submit" class="w-full min-h-[42px] rounded-xl bg-elevora-purple text-white font-display font-bold text-xs">Upload to Course</button>
-            </form>
-          ` : ''}
         </div>
       `
         }
@@ -202,7 +213,7 @@ export function renderHomeSections() {
               <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
             </div>
             <div class="min-w-0 flex-1">
-              <p class="text-xs font-semibold text-elevora-ink truncate">${a.title}</p>
+              <p class="text-xs font-semibold text-elevora-ink truncate">${escapeHtml(a.title)}</p>
               <p class="text-[11px] text-elevora-inkMuted">${a.time}</p>
             </div>
           </div>
@@ -226,11 +237,54 @@ export function initHomeEvents(goToScreen, switchTab, refreshLmsData, openCourse
     btn.addEventListener('click', () => switchTab(btn.dataset.switchTab))
   })
 
+  const courseForm = document.getElementById('create-course-form')
+  const courseTitleInput = courseForm?.elements.namedItem('title')
+  const courseTitleError = document.getElementById('create-course-title-error')
+  const createCourseToggle = document.getElementById('create-course-toggle')
+  const syncCreateCourseValidity = () => {
+    const valid = Boolean(courseTitleInput.value.trim())
+    courseTitleError.textContent = valid ? '' : 'Course title is required.'
+    courseTitleError.classList.toggle('hidden', valid)
+    courseForm.querySelector('button[type="submit"]').disabled = !valid
+  }
+
+  createCourseToggle?.addEventListener('click', () => {
+    const open = courseForm.classList.contains('hidden')
+    courseForm.classList.toggle('hidden', !open)
+    courseForm.classList.toggle('flex', open)
+    createCourseToggle.setAttribute('aria-expanded', String(open))
+    document.getElementById('create-course-hint').classList.toggle('hidden', open)
+    if (open) courseTitleInput.focus()
+  })
+
+  document.getElementById('create-course-cancel')?.addEventListener('click', () => {
+    courseForm.reset()
+    courseForm.classList.add('hidden')
+    courseForm.classList.remove('flex')
+    createCourseToggle.setAttribute('aria-expanded', 'false')
+    document.getElementById('create-course-hint').classList.remove('hidden')
+    syncCreateCourseValidity()
+  })
+
+  courseTitleInput?.addEventListener('input', syncCreateCourseValidity)
+  syncCreateCourseValidity()
+
+  document.getElementById('all-courses-list')?.addEventListener('click', (event) => {
+    if (!event.target.closest('[data-empty-course-action]')) return
+    if (userState.role === 'Professor') {
+      createCourseToggle.click()
+    } else {
+      document.getElementById('join-course-form')?.elements.namedItem('joinCode')?.focus()
+    }
+  })
+
   document.getElementById('create-course-form')?.addEventListener('submit', async (event) => {
     event.preventDefault()
     const form = event.currentTarget
     const submitButton = form.querySelector('button[type="submit"]')
+    const originalLabel = submitButton.textContent
     submitButton.disabled = true
+    submitButton.textContent = 'Creating...'
     try {
       const course = await createCourse(
         form.elements.namedItem('title').value,
@@ -238,11 +292,17 @@ export function initHomeEvents(goToScreen, switchTab, refreshLmsData, openCourse
       )
       form.reset()
       await refreshLmsData()
+      courseForm.classList.add('hidden')
+      courseForm.classList.remove('flex')
+      createCourseToggle.setAttribute('aria-expanded', 'false')
+      document.getElementById('create-course-hint').classList.remove('hidden')
+      syncCreateCourseValidity()
       showToast(`Course created. Share join code ${course.course_join_code} with your students.`)
     } catch (error) {
       showToast(error.message || 'Could not create the course.')
     } finally {
-      submitButton.disabled = false
+      submitButton.textContent = originalLabel
+      syncCreateCourseValidity()
     }
   })
 
@@ -250,7 +310,9 @@ export function initHomeEvents(goToScreen, switchTab, refreshLmsData, openCourse
     event.preventDefault()
     const form = event.currentTarget
     const submitButton = form.querySelector('button[type="submit"]')
+    const originalLabel = submitButton.textContent
     submitButton.disabled = true
+    submitButton.textContent = 'Joining...'
     try {
       const course = await joinCourse(form.elements.namedItem('joinCode').value)
       form.reset()
@@ -259,6 +321,7 @@ export function initHomeEvents(goToScreen, switchTab, refreshLmsData, openCourse
     } catch (error) {
       showToast(error.message || 'Could not join the course.')
     } finally {
+      submitButton.textContent = originalLabel
       submitButton.disabled = false
     }
   })
@@ -273,31 +336,6 @@ export function initHomeEvents(goToScreen, switchTab, refreshLmsData, openCourse
 
   coursesList?.addEventListener('click', handleCourseOpen)
   homeCoursesList?.addEventListener('click', handleCourseOpen)
-
-  coursesList?.addEventListener('submit', async (event) => {
-    const form = event.target.closest('form[data-course-upload]')
-    if (!form) return
-    event.preventDefault()
-
-    const submitButton = form.querySelector('button[type="submit"]')
-    const file = form.elements.namedItem('file').files?.[0]
-    submitButton.disabled = true
-    try {
-      await uploadCourseDocument({
-        courseId: form.dataset.courseUpload,
-        file,
-        title: form.elements.namedItem('title').value,
-        description: form.elements.namedItem('description').value,
-      })
-      form.reset()
-      await refreshLmsData()
-      showToast('Document uploaded to the course.')
-    } catch (error) {
-      showToast(error.message || 'Could not upload the document.')
-    } finally {
-      submitButton.disabled = false
-    }
-  })
 
   coursesList?.addEventListener('click', async (event) => {
     const copyButton = event.target.closest('[data-copy-course-code]')
@@ -340,8 +378,11 @@ export function initHomeEvents(goToScreen, switchTab, refreshLmsData, openCourse
   })
 
   document.getElementById('logout-btn')?.addEventListener('click', async (e) => {
+    if (!window.confirm('Log out of Elevora LMS?')) return
     const button = e.currentTarget
+    const originalLabel = button.querySelector('span')?.textContent
     button.disabled = true
+    if (button.querySelector('span')) button.querySelector('span').textContent = 'Logging out...'
     try {
       const { error } = await signOutUser()
       if (error) throw error
@@ -352,6 +393,7 @@ export function initHomeEvents(goToScreen, switchTab, refreshLmsData, openCourse
       showToast(getAuthErrorMessage(error, 'Could not log out. Please try again.'))
     } finally {
       button.disabled = false
+      if (button.querySelector('span')) button.querySelector('span').textContent = originalLabel
     }
   })
 }
